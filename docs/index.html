@@ -33,6 +33,15 @@
 
   <div id="aviso-reglas" class="aviso-demo aviso-error" role="alert" hidden></div>
 
+  <!-- Aviso de versión nueva (lo muestra app.js cuando version.json dice que hay otra versión publicada) -->
+  <div id="aviso-version" class="aviso-version" role="status" hidden>
+    <span class="aviso-version-texto"><strong>Hay una versión nueva de la app</strong><span id="version-fecha"></span></span>
+    <span class="aviso-version-botones">
+      <button id="btn-actualizar" type="button" class="primario">Actualizar ahora</button>
+      <button id="btn-actualizar-luego" type="button">Más tarde</button>
+    </span>
+  </div>
+
   <!-- Búsqueda (lupa): queda fuera de #contenido para no perder el foco mientras se escribe -->
   <div id="buscador" class="buscador" role="search" hidden>
     <input id="buscar" type="search" placeholder="Buscar por descripción, rubro, monto…" autocomplete="off" enterkeyhint="search" aria-label="Buscar gastos">

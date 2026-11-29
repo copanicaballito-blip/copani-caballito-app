@@ -64,6 +64,14 @@ resultados ahí, ofrece buscar en todos los meses.
 - **iPhone:** abrir el link en **Safari** → botón Compartir → **Agregar a pantalla de inicio**.
 - **Android:** abrir el link en Chrome → menú ⋮ → **Instalar app** (o *Agregar a pantalla de inicio*).
 
+## Actualizaciones de la app
+
+Cuando se publica una versión nueva, quienes tienen la app instalada ven un aviso azul arriba al abrirla (o al volver a ella):
+**"Hay una versión nueva de la app"**. Con **Actualizar ahora** se actualiza en el momento (la pantalla se recarga y no hace falta
+volver a ingresar). **Más tarde** lo oculta una hora.
+
+Si al actualizar aparece "No se pudo completar la actualización", cerrar la app por completo y volver a abrirla.
+
 ## Puesta en marcha (una sola vez)
 
 La app ya funciona en **modo demo** (datos de ejemplo, solo en el navegador). Para que los 3 usuarios
@@ -80,4 +88,5 @@ El link de la app queda en `https://copanicaballito-blip.github.io/copani-caball
 
 ## Para quien desarrolla
 
-Detalles técnicos en [CLAUDE.md](CLAUDE.md). Tests de las reglas: `npm test`.
+Detalles técnicos en [CLAUDE.md](CLAUDE.md). Tests de las reglas: `npm test`. Después de cambiar algo en `docs/`, correr
+`npm run actualizar-version` (genera el sello que usa el aviso de actualización; si se olvida, `npm test` falla).

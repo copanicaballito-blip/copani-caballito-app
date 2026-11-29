@@ -1,0 +1,17 @@
+{
+  "version": "50d8b4cadfb9",
+  "fecha": "2026-11-29",
+  "archivos": [
+    "actualizacion.js",
+    "app.js",
+    "datos.js",
+    "estilos.css",
+    "firebase-config.js",
+    "index.html",
+    "logica.js",
+    "manifest.webmanifest",
+    "reporte.js",
+    "version.js",
+    "xlsx.js"
+  ]
+}

@@ -21,6 +21,8 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   Impuesto, Socios, Préstamos, Empleados.
 - Lupa en la barra: busca por descripción, rubro, forma de pago o monto, y filtra por rubro.
 - Las tarjetas de los gastos que vencen HOY (y siguen sin pagar) se resaltan con un celeste claro; el resto queda en blanco.
+- Aviso de actualización: si hay una versión nueva publicada, quien tiene la app instalada ve un aviso al abrirla (o al volver a ella)
+  con el botón "Actualizar ahora" (y "Más tarde").
 
 ## Decisiones
 - "Vencido" NO se elige: se calcula (no pagado + fecha de pago anterior a hoy). El dueño dijo "tres estados"
@@ -105,6 +107,31 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   impagos arrastrados de meses anteriores no (su fecha no es hoy). El borde izquierdo conserva el color del estado y el texto
   "Vence hoy" va en negrita azul (no depende solo del color). Cada minuto `app.js` detecta el cambio de día (`diaMostrado`) y
   redibuja, para que el resaltado y los textos "Vence hoy"/"Venció ayer" sigan bien si la app queda abierta pasada la medianoche.
+- Aviso de actualización (`docs/actualizacion.js`, `docs/version.js`, `docs/version.json`, `scripts/version.js`, banner
+  `#aviso-version` en `index.html`, lógica en `app.js`, sección "Aviso de versión nueva"). La app NO tiene service worker. GitHub Pages
+  manda todos los archivos con `Cache-Control: max-age=600` (fijo, no se puede cambiar): un celular puede seguir con la versión vieja
+  hasta 10 min después de publicar, y una app instalada que queda en segundo plano (iPhone) puede no recargarse nunca. Por eso:
+  (1) CADA VERSIÓN TIENE UN SELLO: código de 12 letras (sha256 del contenido de TODO `docs/` salvo `version.js`/`version.json`;
+  los saltos de línea de Windows no lo cambian) guardado en `docs/version.js` (`VERSION`, lo que tiene cargada la app) y
+  `docs/version.json` (`{version, fecha (Argentina), archivos}`, lo que se consulta). Los genera `npm run actualizar-version`.
+  REGLA DE TRABAJO: después de cambiar CUALQUIER archivo de `docs/`, correr `npm run actualizar-version` y commitear los dos archivos
+  de versión; `test/version.test.js` falla (y el CI) si el sello quedó viejo. (No se llamó al script `version` porque `npm version`
+  es un comando propio de npm.) (2) CONSULTA: al abrir (también en la pantalla de ingreso), al volver al primer plano
+  (`visibilitychange`), al recuperar conexión (`online`) y cada 10 min, la app pide `version.json?t=<ahora>` con `cache: "no-store"`;
+  si `version` ≠ `VERSION` muestra el aviso (fecha de la versión nueva incluida). Máx. una consulta por minuto. Sin conexión o con
+  respuesta rara no pasa nada (se ignora). El aviso queda pegado (`sticky`) debajo de la barra; "Más tarde" lo oculta 1 hora.
+  (3) "ACTUALIZAR AHORA": vuelve a bajar TODOS los archivos de `archivos` (código y estilos, no imágenes) con `fetch(..., {cache:
+  "reload"})` (va a la red y deja la copia nueva en la caché HTTP, según MDN) y recién cuando todos llegaron bien recarga la
+  página (`location.reload()`). Si alguno falla NO recarga (no se mezclan archivos nuevos y viejos), avisa y deja reintentar. Solo
+  baja archivos del mismo sitio. (4) RED DE SEGURIDAD: antes de recargar guarda en `sessionStorage` (`copani-actualizando`) a qué
+  versión intentó pasar; si la página vuelve con la versión vieja, avisa "Cerrá la app por completo y volvé a abrirla".
+  LIMITACIONES: (a) las instalaciones que ya existían antes de esta función no la tienen: no ven el aviso la primera vez; se
+  actualizan solas al vencer la caché (≤10 min) y recargar, o al cerrar y reabrir la app; (b) mientras Pages sirva `max-age=600`,
+  un archivo recién publicado puede tardar en llegar a un celular que NO use el aviso; (c) que `cache: "reload"` de verdad
+  actualice la caché en Safari/iPhone y en Chrome/Android no se pudo probar acá (solo se probó en Chromium con la lógica real; las
+  pruebas con interceptación de red desactivan la caché HTTP): probar en un celular real, ver Pendiente; (d) un cambio en una
+  imagen SÍ cambia el sello (y avisa), pero las imágenes no se vuelven a bajar al actualizar.
+  Alternativa descartada: service worker (más complejo, y el actual flujo sin SW evita el problema de apps "atrapadas" por un SW viejo).
 - Ícono de la app = el logo de Copani Caballito (PNG cuadrado 1920x1920 de fondo rojo liso #E62822, original en
   `assets/logo-original.png`, que Pages NO publica). Se generaron con Pillow desde ese original: `docs/logo-180.png`
   (iPhone, `apple-touch-icon`), `logo-192.png` y `logo-512.png` (logo completo, `purpose: any`) y
@@ -136,12 +163,15 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - `docs/logica.js`: reglas puras (estados, saldos, pagos, totales, orden, formato, validación). Con tests.
 - `docs/datos.js`: acceso a datos (modo nube y modo demo, misma interfaz).
 - `docs/reporte.js` y `docs/xlsx.js`: el Excel mensual (diseño del reporte y escritor de archivos .xlsx).
+- `docs/actualizacion.js`: aviso de versión nueva (consultar, comparar, actualizar). `docs/version.js` y `docs/version.json`: el sello
+  de la versión, GENERADOS (no editar a mano). `scripts/version.js`: calcula el sello (`npm run actualizar-version`).
 - `docs/app.js`, `docs/index.html`, `docs/estilos.css`: pantallas.
 - `firebase/firestore.rules`: reglas (se publican a mano; con emails de ejemplo).
-- `test/logica.test.js`: tests con el runner de Node (`npm test`, Node 22, sin dependencias).
+- `test/logica.test.js`, `test/actualizacion.test.js`, `test/version.test.js` y otros: tests con el runner de Node (`npm test`, Node 22, sin dependencias).
 
 ## Comandos
 - Tests: `npm test`
+- Sello de versión: `npm run actualizar-version` después de CUALQUIER cambio en `docs/` (si no, `npm test` falla).
 - Ver la app local: `python3 -m http.server 8765 --directory docs` y abrir http://localhost:8765
 - En el entorno web de Claude, Playwright sirve para probar la app en modo demo.
 
@@ -153,5 +183,6 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   (no llega a Firebase ni a gstatic). El flujo se probó con un Firebase simulado (Playwright, rutas a gstatic).
 - GitHub Pages hoy publica desde la rama `chore/base-del-repo`, carpeta `/docs` (`main` no tiene la app todavía).
   Al fusionar a `main`, cambiar la fuente en Settings > Pages.
-- Probar en un iPhone real (instalación desde Safari).
+- Probar en un iPhone real (instalación desde Safari) y en un Android real. Incluye el aviso de actualización: publicar una versión
+  nueva y comprobar que el aviso aparece y que "Actualizar ahora" deja la versión nueva (si no, ver la red de seguridad en Decisiones).
 - Opcional: restringir la API key de Firebase por dominio (referrer) en Google Cloud Console.

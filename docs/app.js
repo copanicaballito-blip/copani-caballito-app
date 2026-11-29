@@ -10,6 +10,8 @@ import {
 } from "./logica.js";
 import { crearReporteXlsx, nombreArchivoReporte, fechaCorta } from "./reporte.js";
 import { TIPO_XLSX } from "./xlsx.js";
+import { VERSION } from "./version.js";
+import { INTERVALO_MS, actualizarAhora, consultarVersion, hayVersionNueva } from "./actualizacion.js";
 
 const $ = (selector) => document.querySelector(selector);
 const esc = (texto) =>
@@ -799,6 +801,75 @@ function aviso(texto) {
   clearTimeout(temporizadorAviso);
   temporizadorAviso = setTimeout(() => (toast.hidden = true), 6000);
 }
+
+// ---- Aviso de versión nueva ----------------------------------------------------------------
+// Ver docs/actualizacion.js. Se revisa al abrir la app (también en la pantalla de ingreso), al volver a ella y cada
+// 10 minutos. El aviso queda hasta que se actualiza; "Más tarde" lo oculta una hora.
+
+const avisoVersion = $("#aviso-version");
+const CLAVE_ACTUALIZANDO = "copani-actualizando"; // sessionStorage: versión a la que se intentó actualizar
+const OCULTAR_MS = 60 * 60 * 1000;
+let versionNueva = null; // { version, fecha, archivos } cuando hay una versión publicada distinta de la cargada
+let ocultaHasta = 0;
+let ultimaBusqueda = 0;
+
+function fijarAltoBarra() {
+  document.documentElement.style.setProperty("--alto-barra", `${$(".barra").offsetHeight}px`);
+}
+window.addEventListener("resize", () => { if (!avisoVersion.hidden) fijarAltoBarra(); });
+
+function pintarAvisoVersion() {
+  const mostrar = Boolean(versionNueva) && Date.now() >= ocultaHasta;
+  avisoVersion.hidden = !mostrar;
+  if (!mostrar) return;
+  $("#version-fecha").textContent = versionNueva.fecha ? ` (${formatoFecha(versionNueva.fecha)})` : "";
+  fijarAltoBarra();
+}
+
+async function buscarActualizacion() {
+  if (Date.now() - ultimaBusqueda < 60 * 1000) return; // al ir y volver de la app varias veces seguidas, no se insiste
+  ultimaBusqueda = Date.now();
+  const remota = await consultarVersion();
+  if (!remota) return; // sin conexión o respuesta rara: se deja todo como estaba
+  versionNueva = hayVersionNueva(VERSION, remota) ? remota : null;
+  pintarAvisoVersion();
+}
+
+$("#btn-actualizar").addEventListener("click", async (ev) => {
+  if (!versionNueva) return;
+  const boton = ev.currentTarget;
+  boton.disabled = true;
+  boton.textContent = "Actualizando…";
+  try { sessionStorage.setItem(CLAVE_ACTUALIZANDO, versionNueva.version); } catch { /* sin almacenamiento: no pasa nada */ }
+  const resultado = await actualizarAhora({ archivos: versionNueva.archivos });
+  if (resultado.ok) return; // la página se recarga sola
+  try { sessionStorage.removeItem(CLAVE_ACTUALIZANDO); } catch { /* idem */ }
+  boton.disabled = false;
+  boton.textContent = "Actualizar ahora";
+  aviso("No se pudo actualizar. Revisá la conexión e intentá de nuevo.");
+});
+
+$("#btn-actualizar-luego").addEventListener("click", () => {
+  ocultaHasta = Date.now() + OCULTAR_MS;
+  pintarAvisoVersion();
+});
+
+// Si recién se intentó actualizar y la página volvió a cargar con la versión vieja (el navegador no soltó la
+// copia guardada), se avisa qué hacer en vez de dejar el mismo aviso sin explicación.
+try {
+  const intento = sessionStorage.getItem(CLAVE_ACTUALIZANDO);
+  if (intento) {
+    sessionStorage.removeItem(CLAVE_ACTUALIZANDO);
+    if (intento !== VERSION) setTimeout(() => aviso("No se pudo completar la actualización. Cerrá la app por completo y volvé a abrirla."), 800);
+  }
+} catch { /* sin almacenamiento */ }
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") buscarActualizacion();
+});
+window.addEventListener("online", buscarActualizacion);
+setInterval(buscarActualizacion, INTERVALO_MS);
+buscarActualizacion();
 
 // ---- Lupa: buscar y filtrar por rubro ------------------------------------------------------
 

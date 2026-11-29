@@ -4,6 +4,7 @@
   "type": "module",
   "description": "App web de gastos de Copani Caballito",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "actualizar-version": "node scripts/version.js"
   }
 }
