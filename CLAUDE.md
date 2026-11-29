@@ -232,7 +232,7 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - Reglas de Firestore de la versión 1.1 (hay que republicarlas a mano): agregan `permitido()`/`porUid()` y las colecciones `disponibilidad` y `usuarios`.
   Se pega desde `function gastoValido(g) {` hasta el final (el bloque `autorizado()` con los emails reales NO se toca). Sin eso la app sigue andando
   pero: aviso rojo en "Disponibilidad y Pagos" (no guarda lo disponible) y no se ofrece cambiar el email.
-- NOTIFICACIONES PUSH (pedidas el 29/11/2026; NO implementadas, falta decidir cómo se envían): "vencimientos del día", "se realizó un pago" y
+- NOTIFICACIONES PUSH (pedidas el 29/11/2026; NO implementadas: el dueño eligió "dejarlo para más adelante" ese mismo día; no construirlas sin que lo vuelva a pedir y elija cómo se envían): "vencimientos del día", "se realizó un pago" y
   "se saldó una cuenta", a todos los usuarios, activas por defecto y con interruptor en Configuración. Hace falta un SERVIDOR que las envíe: el plan Spark
   no puede (Cloud Functions exige Blaze; FCM envía desde servidor). Opciones: (A) gratis con GitHub Actions + `web-push` (suscripciones guardadas en Firestore,
   cuenta "robot", cola de eventos como la de los mails descartados, commit `4e375d6`): demora 5-15 min en los avisos de pago y exige fusionar a `main` y
