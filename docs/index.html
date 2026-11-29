@@ -42,6 +42,15 @@
 
   <div id="aviso-reglas" class="aviso-demo aviso-error" role="alert" hidden></div>
 
+  <!-- Cartel para activar las notificaciones (lo muestra app.js cuando falta el permiso de este dispositivo) -->
+  <div id="aviso-notif" class="aviso-notif" role="status" hidden>
+    <span class="aviso-notif-texto"><strong>¿Querés recibir avisos?</strong> Te avisamos de los vencimientos del día, de cada pago y de las cuentas saldadas.</span>
+    <span class="aviso-notif-botones">
+      <button id="btn-notif-activar" type="button" class="primario">Activar</button>
+      <button id="btn-notif-luego" type="button">Ahora no</button>
+    </span>
+  </div>
+
   <!-- Aviso de versión nueva (lo muestra app.js cuando version.json dice que hay otra versión publicada) -->
   <div id="aviso-version" class="aviso-version" role="status" hidden>
     <span class="aviso-version-texto"><strong>Hay una versión nueva de la app</strong><span id="version-fecha"></span></span>

@@ -29,6 +29,8 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - Solapa "Disponibilidad y Pagos": total a pagar hoy (vencidos + lo que vence hoy), lo disponible en Mercado Pago, Mercado
   Pago Futuro, Galicia y Efectivo (cargado por las personas), saldo o faltante, y un planificador para elegir qué gastos
   se pagan y con qué lugar, y registrar los pagos.
+- Notificaciones push a todos los usuarios: vencimientos del día (una vez por día, 8:05), pago registrado y cuenta saldada. Activas
+  por defecto; se apagan y encienden en Configuración (por dispositivo).
 
 ## Decisiones
 - "Vencido" NO se elige: se calcula (no pagado + fecha de pago anterior a hoy). El dueño dijo "tres estados"
@@ -79,9 +81,9 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   deniega (reglas sin actualizar) NO es fatal: aviso rojo (`#aviso-reglas`), el mes en curso se sigue pudiendo descargar.
   Verificación de los archivos: se abrieron con openpyxl y con LibreOffice (headless) en el entorno de Claude.
 - Mails automáticos (aviso de cada pago, cierre de semana y informe mensual con el Excel): el dueño pidió el 29/11/2026
-  NO implementarlos y se quitaron del proyecto. El diseño y el código (GitHub Actions + cuenta "robot" de Firebase + SMTP;
-  "instantáneo" real solo con Cloud Functions, que exige el plan Blaze) quedaron en el historial de git: commit `4e375d6`
-  y su `git revert`. Para retomarlo, revertir ese revert.
+  NO implementarlos y se quitaron del proyecto. El diseño y el código (GitHub Actions + cuenta "robot" de Firebase + SMTP)
+  quedaron en el historial de git: commit `4e375d6` y su `git revert`. Su estructura (cliente REST de Firestore, cola de
+  eventos, marcas anti-duplicado, registro sin datos sensibles) se REUTILIZÓ para las notificaciones push.
 - Forma de pago: campo `formaPago` del GASTO (claves `manual_mp`, `debito_mp`, `manual_galicia`,
   `debito_galicia`, `efectivo`; ver `FORMAS_PAGO` en `docs/logica.js`). Es opcional: "Sin definir" = el campo
   no se guarda. Se interpretó "los pagos" del dueño como los gastos por pagar; los pagos parciales no
@@ -176,6 +178,44 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   `change` y el monto no se guardaría. Se guarda al salir del campo (`change` y `focusout`, de forma idempotente con `escrito`). (2) Al confirmar, todo
   (pagos, descuento) se calcula ANTES de registrar: cada pago redibuja la pantalla y el plan cambia sobre la marcha. Los avisos (toast) salen ARRIBA
   para no tapar la barra de abajo. Si `disponibilidad` deniega (reglas sin actualizar): aviso rojo (`errorDisp`) y la solapa calcula en pantalla pero no guarda.
+- Notificaciones push (`docs/sw.js`, `docs/notificaciones.js`, `docs/vista-config.js`, secciones "Notificaciones" de `app.js`; programa de
+  envío en `automatizacion/`, workflow `.github/workflows/notificaciones.yml`). PEDIDO: avisar a todos los usuarios los vencimientos del día,
+  que se realizó un pago y que se saldó una cuenta; activas por defecto y con interruptor en la configuración del usuario.
+  ARQUITECTURA (el plan Spark no puede tener servidor propio; Cloud Functions exige Blaze; el dueño no eligió pagar): (1) cada dispositivo se
+  suscribe en el servicio de push de su navegador (`pushManager.subscribe`) y la app guarda la suscripción en `suscripciones/{sha256(endpoint)}`
+  `{endpoint, p256dh, auth, email, creadoEn, agente}`; (2) la app deja un EVENTO en `eventos` por cada pago (`eventoDePago` en `logica.js`;
+  `registrarPago` en `app.js`: pago parcial, botón "Pagado", gasto cargado/editado como Pagado, recurrente pasado a Pagado y planificador
+  de Disponibilidad y Pagos): tipo "saldada" si el pago deja el saldo en 0, si no "pago" (UNA notificación por pago: el pago que salda
+  la cuenta avisa "Cuenta saldada" y no además "Pago registrado"); NO se crea al quitar un pago ni al tocar "Pagado" estando ya pagado;
+  (3) un programa de Node (`automatizacion/ejecutar.js`) corre en GitHub Actions con una cuenta "robot" de Firebase (REST con
+  `Authorization: Bearer <idToken>`, así las reglas también la controlan): cada 5 min manda los eventos pendientes y los marca
+  `enviado:true`; todos los días 08:05 (11:05 UTC) manda "Hoy vencen N gastos" si hay gastos sin pagar con fecha de hoy (marca
+  `informes/vencimientos-<fecha>`, no repite el día; si no hay dispositivos no marca); (4) envío con la librería `web-push` (3.6.7, exacta):
+  firma VAPID y mensaje cifrado de punta a punta (RFC 8291: el servicio de push de Google/Apple/Mozilla no puede leerlo); TTL 24 h; un
+  404/410 del servicio da de baja esa suscripción (se borra de `suscripciones`); un error pasajero NO marca el evento (se reintenta).
+  CLAVES VAPID: las crea LA APP (WebCrypto ECDSA P-256) la primera vez que alguien activa las notificaciones y las guarda en `config/push`
+  `{publica, privada, creadaEn}` (las reglas solo permiten crearlas una vez, así dos celulares simultáneos usan las del ganador). La privada
+  queda legible para las cuentas autorizadas (solo sirve para firmar envíos a los dispositivos del propio equipo): se prefirió a pedirle al
+  dueño que genere y pegue claves en GitHub. `crearClavesVapid` y `web-push` están probados juntos (`automatizacion/test/claves-vapid.test.js`).
+  SERVICE WORKER: `docs/sw.js` SOLO tiene `push` y `notificationclick`; NO tiene `fetch` (no intercepta ni cachea nada), por eso no
+  interfiere con el aviso de actualización ni con la carga desde la red; siempre muestra una notificación (Safari lo exige). Se registra
+  al activar (y al abrir la app si ya hay permiso).
+  ESTADO POR DEFECTO: ACTIVAS. El permiso del navegador no se puede dar solo: al ingresar, si falta, un cartel (`#aviso-notif`) ofrece
+  "Activar" / "Ahora no" (no se vuelve a ofrecer por 7 días); tocar Activar pide el permiso (gesto del usuario, exigido sobre todo por iOS).
+  En Configuración → Notificaciones hay un interruptor POR DISPOSITIVO (apagar = baja de la base y del servicio de push, y no se resuscribe
+  sola; la preferencia está en localStorage `copani-notif`) y "Ver una notificación de prueba" (local, sin servidor). Estados: `no-soportado`,
+  `bloqueadas` (se explica cómo habilitarlas en los ajustes), `apagadas`, `por-activar`, `activas`. iPhone/iPad: solo iOS 16.4+ y con la app
+  instalada en la pantalla de inicio (en Safari sin instalar no existe `PushManager`): se explica en Configuración. En modo demo no hay.
+  LIMITACIONES: (a) los avisos de PAGO llegan con 5-15 min de demora (GitHub corre los horarios como mínimo cada 5 min y puede atrasarlos);
+  instantáneo solo con Cloud Functions (`onDocumentCreated` sobre `eventos`; plan Blaze) y alguien que publique con la CLI de Firebase;
+  (b) GitHub solo corre los horarios del workflow en la RAMA POR DEFECTO (`main`): hace falta fusionar; (c) en repos públicos GitHub DESACTIVA
+  los horarios tras 60 días sin actividad (se reactiva en Actions); el repo debe seguir público; (d) un pago de hace más de 24 h no se avisa;
+  los eventos que se generan sin dispositivos suscriptos se descartan (no se acumulan para el que se suscriba después); (e) la notificación
+  llega también a quien hizo el pago ("a todos los usuarios"); (f) el registro de Actions es público: el programa no escribe nombres,
+  montos, emails ni direcciones, solo cantidades (hay un test que lo verifica); (g) probado con servidores simulados y el service worker
+  real en Chromium (`ServiceWorker.deliverPushMessage`), NO con Google/Apple/Mozilla reales ni en un iPhone real.
+  Si `eventos`, `suscripciones` o `config` deniegan (reglas sin actualizar) NO es fatal: aviso rojo ("los avisos de pagos y vencimientos"), el
+  pago igual se guarda, y al activar se explica qué falta.
 - Ícono de la app = el logo de Copani Caballito (PNG cuadrado 1920x1920 de fondo rojo liso #E62822, original en
   `assets/logo-original.png`, que Pages NO publica). Se generaron con Pillow desde ese original: `docs/logo-180.png`
   (iPhone, `apple-touch-icon`), `logo-192.png` y `logo-512.png` (logo completo, `purpose: any`) y
@@ -209,6 +249,13 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - `docs/reporte.js` y `docs/xlsx.js`: el Excel mensual (diseño del reporte y escritor de archivos .xlsx).
 - `docs/actualizacion.js`: aviso de versión nueva (consultar, comparar, actualizar). `docs/version.js` y `docs/version.json`: sello, número y
   fecha de la versión, GENERADOS (no editar a mano). `scripts/version.js`: los calcula (`npm run actualizar-version`; el número sale de `package.json`).
+- `docs/sw.js` (service worker, solo push) y `docs/notificaciones.js` (suscripción, claves, estados; sin DOM propio: se prueba en Node con una
+  ventana de mentira, `test/notificaciones.test.js` y `test/sw.test.js`).
+- `automatizacion/`: programa de notificaciones (`ejecutar.js` orquesta; `firestore.js` cliente REST; `fechas.js` hora de Argentina;
+  `notificaciones.js` qué dice cada aviso; `enviar.js` envío con `web-push`). Única dependencia del repo: `web-push` (versión exacta en
+  `automatizacion/package.json`; `npm ci --prefix automatizacion`). Pruebas con un Firebase y un servicio de push FALSOS que descifra lo
+  recibido (`automatizacion/test/servidor-falso.js`, `servicio-push-falso.js`; necesita `openssl` para el certificado de prueba).
+- `.github/workflows/notificaciones.yml`: horarios y ejecución del envío. `ci.yml` instala las dependencias y corre los tests.
 - `docs/vista-disponibilidad.js` y `docs/vista-config.js`: arman el HTML de la solapa "Disponibilidad y Pagos" y del cuadro de Configuración (`app.js`
   los dibuja y atiende los toques). Sin DOM: se prueban en Node (`test/vistas.test.js`).
 - `docs/app.js`, `docs/index.html`, `docs/estilos.css`: pantallas.
@@ -216,7 +263,7 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - `test/logica.test.js`, `test/disponibilidad.test.js`, `test/vistas.test.js`, `test/actualizacion.test.js`, `test/version.test.js` y otros: tests con el runner de Node (`npm test`, Node 22, sin dependencias).
 
 ## Comandos
-- Tests: `npm test`
+- Tests: `npm ci --prefix automatizacion` (una vez) y `npm test`
 - Sello de versión: `npm run actualizar-version` después de CUALQUIER cambio en `docs/` (si no, `npm test` falla).
 - Ver la app local: `python3 -m http.server 8765 --directory docs` y abrir http://localhost:8765
 - En el entorno web de Claude, Playwright sirve para probar la app en modo demo.
@@ -232,13 +279,13 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - Reglas de Firestore de la versión 1.1 (hay que republicarlas a mano): agregan `permitido()`/`porUid()` y las colecciones `disponibilidad` y `usuarios`.
   Se pega desde `function gastoValido(g) {` hasta el final (el bloque `autorizado()` con los emails reales NO se toca). Sin eso la app sigue andando
   pero: aviso rojo en "Disponibilidad y Pagos" (no guarda lo disponible) y no se ofrece cambiar el email.
-- NOTIFICACIONES PUSH (pedidas el 29/11/2026; NO implementadas: el dueño eligió "dejarlo para más adelante" ese mismo día; no construirlas sin que lo vuelva a pedir y elija cómo se envían): "vencimientos del día", "se realizó un pago" y
-  "se saldó una cuenta", a todos los usuarios, activas por defecto y con interruptor en Configuración. Hace falta un SERVIDOR que las envíe: el plan Spark
-  no puede (Cloud Functions exige Blaze; FCM envía desde servidor). Opciones: (A) gratis con GitHub Actions + `web-push` (suscripciones guardadas en Firestore,
-  cuenta "robot", cola de eventos como la de los mails descartados, commit `4e375d6`): demora 5-15 min en los avisos de pago y exige fusionar a `main` y
-  cargar secrets (clave VAPID); (B) instantáneo con Cloud Functions + plan Blaze (tarjeta; el uso de este equipo entra en la capa gratuita). Cliente: service
-  worker SOLO para `push`/`notificationclick` (sin handler de `fetch`, así no interfiere con el aviso de actualización) y `pushManager.subscribe`. iPhone:
-  solo iOS/iPadOS 16.4+ y con la app instalada en la pantalla de inicio, y el permiso se pide con un toque (gesto del usuario); Android/Chrome sin esas condiciones.
+- NOTIFICACIONES PUSH (implementadas en la versión 1.2.0, opción gratuita con GitHub; la opción instantánea con Cloud Functions/Blaze quedó
+  descartada por ahora): para que EMPIECEN A SALIR falta, por parte del dueño: (1) republicar las reglas (`eventos`, `suscripciones`, `config`,
+  `informes`; se pega desde `function gastoValido(g) {` hasta el final); (2) crear el usuario "robot" en Authentication y agregar su email a
+  `autorizado()` de las reglas; (3) cargar los secrets `ROBOT_EMAIL` y `ROBOT_CLAVE` en GitHub; (4) AUTORIZAR la fusión a `main` (los horarios solo
+  corren desde la rama por defecto; sin esa autorización explícita no se fusiona) y cambiar la fuente de Pages a `main`/`docs`; (5) en cada
+  celular, tocar "Activar" (iPhone: instalar la app, iOS 16.4+); (6) probar con Actions → "Notificaciones push" → Run workflow (tipo `eventos`,
+  prueba tildada). Nada de esto se probó con Google/Apple/Mozilla, Firebase ni GitHub reales desde el entorno web de Claude.
 - Probar en un iPhone real (instalación desde Safari) y en un Android real. Incluye el aviso de actualización: publicar una versión
   nueva y comprobar que el aviso aparece y que "Actualizar ahora" deja la versión nueva (si no, ver la red de seguridad en Decisiones).
 - Opcional: restringir la API key de Firebase por dominio (referrer) en Google Cloud Console.

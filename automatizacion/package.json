@@ -1,0 +1,9 @@
+{
+  "name": "copani-automatizacion",
+  "private": true,
+  "type": "module",
+  "description": "Notificaciones push de Copani Caballito (se ejecuta en GitHub Actions)",
+  "dependencies": {
+    "web-push": "3.6.7"
+  }
+}

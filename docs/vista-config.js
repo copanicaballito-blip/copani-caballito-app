@@ -23,12 +23,41 @@ export function htmlEstadoVersion({ hay, remota }) {
 }
 
 /**
+ * Sección "Notificaciones" de Configuración (este dispositivo). `estado.tipo`: "revisando", "no-soportado" (con `motivo`),
+ * "bloqueadas", "apagadas", "por-activar" o "activas" (ver docs/notificaciones.js).
+ */
+export function htmlNotificaciones(estado) {
+  const activas = estado.tipo === "activas";
+  const habilitado = !["revisando", "no-soportado", "bloqueadas"].includes(estado.tipo);
+  const interruptor = `
+    <label class="interruptor">
+      <input type="checkbox" role="switch" data-config="notif"${activas ? " checked" : ""}${habilitado ? "" : " disabled"}>
+      <span class="pista" aria-hidden="true"></span>
+      <span class="rotulo">Notificaciones en este dispositivo</span>
+    </label>`;
+  const textos = {
+    revisando: "Comprobando…",
+    "no-soportado": estado.motivo === "ios-sin-instalar"
+      ? "En iPhone y iPad hace falta instalar la app: abrila en Safari, tocá Compartir → “Agregar a pantalla de inicio” y abrila desde el ícono (iOS 16.4 o más)."
+      : "Este navegador no permite recibir notificaciones.",
+    bloqueadas: "Están bloqueadas para esta app. Habilitalas en los ajustes del navegador (o del sistema) y volvé a abrir esta pantalla.",
+    apagadas: "Apagadas en este dispositivo. Encendé el interruptor para volver a recibir los avisos.",
+    "por-activar": "Todavía falta tu permiso. Encendé el interruptor y aceptá cuando el navegador te pregunte.",
+    activas: "Activadas: te avisamos de los vencimientos del día, de cada pago registrado y de cada cuenta saldada. Los avisos de pagos pueden demorar unos minutos.",
+  };
+  return `
+    ${interruptor}
+    <p class="nota">${esc(textos[estado.tipo] ?? "")}</p>
+    ${activas ? `<button type="button" data-config="notif-probar" style="width:100%;margin-top:8px">Ver una notificación de prueba</button>` : ""}`;
+}
+
+/**
  * @param modo "nube" o "demo"
  * @param email email con el que se ingresó
  * @param puedeCambiarEmail true cuando la persona ya está registrada por identificador (ver datos.js: inscribirUsuario)
  * @param version { numero, fecha } de la app instalada
  */
-export function htmlConfig({ modo, email, puedeCambiarEmail, version, estadoVersion }) {
+export function htmlConfig({ modo, email, puedeCambiarEmail, version, estadoVersion, estadoNotif = { tipo: "revisando" } }) {
   const cuenta = modo === "nube"
     ? `
       <h3>Mi cuenta</h3>
@@ -77,6 +106,8 @@ export function htmlConfig({ modo, email, puedeCambiarEmail, version, estadoVers
     <div class="cfg">
       <h2>Configuración</h2>
       ${cuenta}
+
+      ${modo === "nube" ? `<h3>Notificaciones</h3><div id="cfg-notif">${htmlNotificaciones(estadoNotif)}</div>` : ""}
 
       <h3>Acerca de la app</h3>
       <div class="cfg-fila"><span>Aplicación</span><strong>Copani Caballito · Gastos</strong></div>

@@ -482,6 +482,34 @@ export function resumenDeFilas(filas) {
   return r;
 }
 
+// ---- Eventos de pago (para las notificaciones) ----------------------------------------------
+// Cada vez que se registra un pago la app deja un "evento" en la base (colección `eventos`, con su hora). De ahí sale la
+// notificación "Pago registrado" / "Cuenta saldada" que manda el programa de envío (automatizacion/).
+
+/** Lo que faltaba pagar de un gasto: el monto que se paga al pasarlo a "Pagado". */
+export function montoAlMarcarPagado(gasto) {
+  return Math.max(0, gasto.monto - totalPagos(gasto));
+}
+
+/**
+ * El evento de un pago: qué gasto, cuánto se pagó y cuánto saldo queda. Es de tipo "saldada" si con ese pago el gasto
+ * quedó en 0, y "pago" si todavía falta. `enviado: false` hasta que el programa de envío lo avisa. `ahora` es un texto ISO.
+ */
+export function eventoDePago(gasto, { monto, saldo, ahora, por }) {
+  const evento = {
+    tipo: saldo === 0 ? "saldada" : "pago",
+    creadoEn: ahora,
+    descripcion: gasto.descripcion,
+    fechaPago: gasto.fechaPago,
+    montoGasto: gasto.monto,
+    monto,
+    saldo,
+    enviado: false,
+  };
+  if (por) evento.por = por;
+  return evento;
+}
+
 // ---- Disponibilidad y pagos ----------------------------------------------------------------
 // Solapa "Disponibilidad y Pagos": cuánto hay que pagar HOY, con cuánta plata se cuenta en cada lugar ("fuente") y
 // qué gastos se van a pagar con qué fuente. Un PLAN es { [idGasto]: { fuente, monto } }: lo que se piensa pagar hoy.

@@ -7,6 +7,8 @@
 // donde sale su Excel; ver "Reporte mensual" en logica.js), `disponibilidad` (un solo documento, "actual", con lo
 // que hay en Mercado Pago, Mercado Pago Futuro, Galicia y Efectivo; lo ven y lo cargan todos) y `usuarios` (un
 // documento por persona, con su identificador, para que cambiar el email de ingreso no le quite el acceso).
+// Para las notificaciones push: `suscripciones` (un documento por dispositivo que las recibe), `eventos` (cada pago
+// registrado, que el programa de envío convierte en una notificación) y `config/push` (las claves de envío, se crean una vez).
 import { firebaseConfig } from "./firebase-config.js";
 import { hoyISO, mesDe, crearSerie } from "./logica.js";
 
@@ -39,6 +41,7 @@ async function crearNube() {
   const coleccionRec = fs.collection(db, "recurrentes");
   const coleccionCierres = fs.collection(db, "cierres");
   const refDisponibilidad = fs.doc(db, "disponibilidad", "actual");
+  const coleccionEventos = fs.collection(db, "eventos");
   const lista = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const sinSesion = () => Object.assign(new Error("No hay una sesión iniciada"), { code: "auth/no-current-user" });
 
@@ -133,6 +136,27 @@ async function crearNube() {
     /** Guarda el cierre de un mes ({ mes, cerradoEn, filas }). El documento se llama como el mes. */
     guardarCierre(cierre) {
       return fs.setDoc(fs.doc(db, "cierres", cierre.mes), limpio(cierre));
+    },
+
+    // Notificaciones push (ver docs/notificaciones.js)
+    soportaNotificaciones: true,
+    async leerClavesPush() {
+      const snap = await fs.getDoc(fs.doc(db, "config", "push"));
+      return snap.exists() ? snap.data() : null;
+    },
+    /** Crea las claves de envío. Las reglas solo dejan crearlas una vez: si otro dispositivo se adelantó, falla. */
+    crearClavesPush(claves) {
+      return fs.setDoc(fs.doc(db, "config", "push"), limpio(claves));
+    },
+    guardarSuscripcion(id, suscripcion) {
+      return fs.setDoc(fs.doc(db, "suscripciones", id), limpio(suscripcion));
+    },
+    borrarSuscripcion(id) {
+      return fs.deleteDoc(fs.doc(db, "suscripciones", id));
+    },
+    /** Deja anotado un pago (el programa de envío lo avisa y lo marca como enviado). */
+    registrarEvento(evento) {
+      return fs.setDoc(fs.doc(coleccionEventos), limpio(evento));
     },
 
     // Disponibilidad: lo que hay en cada lugar (un solo documento compartido)
@@ -287,6 +311,14 @@ function crearDemo() {
       cierres = [...cierres, copia(cierre)];
       cambiaron();
     },
+
+    // En la demo no hay notificaciones (no hay cuentas ni servidor): estas operaciones no hacen nada.
+    soportaNotificaciones: false,
+    async leerClavesPush() { return null; },
+    async crearClavesPush() {},
+    async guardarSuscripcion() {},
+    async borrarSuscripcion() {},
+    async registrarEvento() {},
 
     escucharDisponibilidad(cb) {
       oyentesDisp.add(cb);

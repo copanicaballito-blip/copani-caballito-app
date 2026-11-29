@@ -8,10 +8,11 @@ import {
   agregarPago, quitarPago, textoVencimiento, formatoPesos, formatoFecha,
   parseMonto, validarGasto, validarPago, venceHoy,
   FUENTES, gastosAPagar, fuentePorDefecto, sugerirPlan, limpiarPlan, errorDelPlan, pagosDelPlan,
-  disponibleDespuesDePagar, resumenPlan, parseDisponible, disponiblesDe,
+  disponibleDespuesDePagar, resumenPlan, parseDisponible, disponiblesDe, eventoDePago, montoAlMarcarPagado,
 } from "./logica.js";
 import { htmlDisponibilidad, htmlConfirmarPagos, partesVivas, conPuntos } from "./vista-disponibilidad.js";
-import { htmlConfig, htmlEstadoVersion } from "./vista-config.js";
+import { htmlConfig, htmlEstadoVersion, htmlNotificaciones } from "./vista-config.js";
+import { crearNotificaciones } from "./notificaciones.js";
 import { crearReporteXlsx, nombreArchivoReporte, fechaCorta } from "./reporte.js";
 import { TIPO_XLSX } from "./xlsx.js";
 import { VERSION, NUMERO, FECHA } from "./version.js";
@@ -61,6 +62,10 @@ let planDia = hoyISO(); // día al que corresponde el plan (al cambiar el día s
 let escrito = {}; // lo que se está escribiendo en los campos de Disponibilidad (para no pisarlo al redibujar)
 let puedeCambiarEmail = null; // null = comprobando; true = la persona ya está registrada por identificador; false = las reglas no lo permiten todavía
 const CLAVE_PLAN = "copani-plan-v1";
+let notif = null; // notificaciones push de este dispositivo (docs/notificaciones.js); null sin sesión o en la demo
+let estadoNotif = { tipo: "revisando" }; // "revisando", "no-soportado", "bloqueadas", "apagadas", "por-activar" o "activas"
+let errorNotif = null; // no es grave: si falla (p. ej. reglas sin actualizar), el resto sigue andando
+let errorEventos = null; // no es grave: si falla, el pago igual se guarda, pero no sale la notificación
 
 // Opciones de forma de pago y de rubro (formulario y buscador)
 formGasto.formaPago.innerHTML =
@@ -98,6 +103,11 @@ async function iniciar() {
     errorDisp = null;
     escrito = {};
     puedeCambiarEmail = null;
+    errorNotif = null;
+    errorEventos = null;
+    notif = u && datos.soportaNotificaciones ? crearNotificaciones({ ventana: window, datos, email: u.email }) : null;
+    estadoNotif = notif ? { tipo: "revisando" } : { tipo: "no-soportado", motivo: "demo" };
+    pintarAvisoNotif();
     plan = u ? leerPlan() : {};
     listoGastos = listoRec = listoCierres = false;
     cargando = Boolean(u);
@@ -161,6 +171,7 @@ async function iniciar() {
         .then((ok) => { puedeCambiarEmail = Boolean(ok); })
         .catch((e) => { console.error(e); puedeCambiarEmail = false; })
         .finally(() => { if (dlgConfig.open) pintarConfig(); });
+      iniciarNotificaciones();
       desuscribir = () => {
         dejarDeEscucharGastos();
         dejarDeEscucharRecurrentes();
@@ -185,10 +196,11 @@ function textoAvisoReglas() {
   if (errorRecurrentes?.code === "permission-denied") faltan.push("los gastos recurrentes");
   if (errorCierres?.code === "permission-denied") faltan.push("los reportes de meses cerrados");
   if (errorDisp?.code === "permission-denied") faltan.push("los datos de Disponibilidad y Pagos");
+  if (errorNotif?.code === "permission-denied" || errorEventos?.code === "permission-denied") faltan.push("los avisos de pagos y vencimientos");
   if (faltan.length) {
     return `Todavía no están habilitados ${faltan.join(" ni ")}: falta actualizar las reglas de Firebase (Firestore → Reglas). Lo demás funciona normal.`;
   }
-  const otro = errorRecurrentes ?? errorCierres ?? errorDisp;
+  const otro = errorRecurrentes ?? errorCierres ?? errorDisp ?? errorNotif ?? errorEventos;
   return `No se pudieron cargar algunos datos (${otro?.code ?? otro?.message ?? "error desconocido"}).`;
 }
 
@@ -207,7 +219,7 @@ function render() {
   for (const boton of document.querySelectorAll("#pestanas [data-pestana]")) {
     boton.setAttribute("aria-selected", String(boton.dataset.pestana === pestana));
   }
-  const conAviso = hayLista && Boolean(errorRecurrentes || errorCierres || errorDisp);
+  const conAviso = hayLista && Boolean(errorRecurrentes || errorCierres || errorDisp || errorNotif || errorEventos);
   $("#aviso-reglas").hidden = !conAviso;
   if (conAviso) $("#aviso-reglas").textContent = textoAvisoReglas();
   if (!usuario) return pintarLogin();
@@ -550,7 +562,11 @@ dlgDetalle.addEventListener("click", (ev) => {
   if (!g) return;
 
   const estado = ev.target.closest("[data-estado]")?.dataset.estado;
-  if (estado) return guardar({ ...g, estado });
+  if (estado) {
+    // Pasar a "Pagado" es pagar lo que faltaba: queda registrado (notificación de pago / cuenta saldada).
+    if (estado === "pagado" && g.estado !== "pagado") registrarPago(g, montoAlMarcarPagado(g), 0);
+    return guardar({ ...g, estado });
+  }
 
   const quitar = ev.target.closest("[data-quitar]")?.dataset.quitar;
   if (quitar !== undefined) return guardar(quitarPago(g, Number(quitar)));
@@ -589,7 +605,9 @@ dlgDetalle.addEventListener("submit", (ev) => {
     return;
   }
   $("#pago-monto").value = "";
-  guardar(agregarPago(g, pago));
+  const despues = agregarPago(g, pago);
+  registrarPago(g, pago.monto, saldoDe(despues));
+  guardar(despues);
 });
 
 // ---- Alta y edición ------------------------------------------------------------------------
@@ -643,6 +661,8 @@ formGasto.addEventListener("submit", (ev) => {
   const gasto = editando ? { ...editando, ...nuevo } : { ...nuevo, pagos: [] };
   if (!gasto.formaPago) delete gasto.formaPago; // "Sin definir": el campo no se guarda
   if (!gasto.rubro) delete gasto.rubro; // "Sin rubro": el campo no se guarda
+  // Un gasto nuevo cargado como "Pagado", o uno que pasa a "Pagado" al editarlo, es un pago: queda registrado.
+  if (gasto.estado === "pagado" && editando?.estado !== "pagado") registrarPago(gasto, montoAlMarcarPagado(gasto), 0);
   // Se muestra el mes del gasto guardado para que se vea enseguida (antes de guardar: la lista se redibuja al guardar).
   if (mesSel !== "todos") mesSel = mesDe(gasto.fechaPago);
   if (formGasto.recurrente.checked) {
@@ -670,6 +690,9 @@ function guardarEdicionRecurrente(nuevo) {
     return;
   }
   if (mesSel !== "todos") mesSel = g.mes;
+  if (nuevo.estado === "pagado" && g.estado !== "pagado") {
+    registrarPago({ ...g, ...nuevo }, montoAlMarcarPagado({ monto: nuevo.monto, pagos: g.pagos }), 0);
+  }
   datos.guardarSerie(aplicarEdicion(serie, g.mes, nuevo)).catch(falloAlGuardar);
   dlgForm.close();
 }
@@ -834,6 +857,20 @@ function guardarMesRecurrente(g) {
   if (!serie) return;
   const nueva = conOcurrencia(serie, g.mes, { estado: g.estado, pagos: g.pagos });
   datos.guardarOcurrencia(serie.id, g.mes, nueva.meses[g.mes]).catch(falloAlGuardar);
+}
+
+/**
+ * Deja anotado un pago (qué gasto, cuánto se pagó y cuánto saldo queda). De ahí sale la notificación "Pago registrado" o
+ * "Cuenta saldada". Si no se puede anotar, el pago igual se guarda: solo falta la notificación (y se avisa con el cartel rojo).
+ */
+function registrarPago(gasto, monto, saldo) {
+  if (!(monto > 0) || !datos?.registrarEvento) return;
+  const evento = eventoDePago(gasto, { monto, saldo, ahora: new Date().toISOString(), por: usuario?.email });
+  datos.registrarEvento(evento).catch((e) => {
+    console.error(e);
+    errorEventos = e;
+    render();
+  });
 }
 
 function falloAlGuardar(e) {
@@ -1196,7 +1233,10 @@ dlgPagos.addEventListener("click", (ev) => {
   plan = {};
   escrito = {};
   guardarPlan();
-  for (const p of pagos) guardar(p.despues);
+  for (const p of pagos) {
+    registrarPago(p.gasto, p.monto, saldoDe(p.despues));
+    guardar(p.despues);
+  }
   if (descuento) {
     disp = { ...(disp ?? {}), ...descuento };
     datos.guardarDisponibilidad(descuento).catch(falloAlGuardar);
@@ -1215,6 +1255,7 @@ function pintarConfig() {
     puedeCambiarEmail: puedeCambiarEmail === true,
     version: { numero: NUMERO, fecha: FECHA },
     estadoVersion: estadoVersionActual(),
+    estadoNotif,
   });
 }
 
@@ -1222,6 +1263,7 @@ $("#btn-config").addEventListener("click", () => {
   pintarConfig();
   dlgConfig.showModal();
   buscarActualizacion({ forzar: true }); // para que "Acerca de" diga si está al día
+  notif?.estado().then((e) => { estadoNotif = e; pintarEstadoNotif(); }).catch(() => {}); // por si cambió el permiso en los ajustes
 });
 
 function mensajeCambioCuenta(e) {
@@ -1258,7 +1300,28 @@ dlgConfig.addEventListener("click", (ev) => {
     datos.salir();
   }
   if (accion === "buscar") buscarActualizacion({ forzar: true });
+  if (accion === "notif-probar") {
+    notif?.probar().catch((e) => {
+      console.error(e);
+      aviso("No se pudo mostrar la notificación de prueba.");
+    });
+  }
   if (accion === "actualizar") actualizarYa([ev.target.closest("[data-config]")]);
+});
+
+dlgConfig.addEventListener("change", async (ev) => {
+  if (ev.target.dataset?.config !== "notif" || !notif) return;
+  if (ev.target.checked) {
+    await activarNotificaciones();
+  } else {
+    try {
+      estadoNotif = await notif.desactivar();
+    } catch (e) {
+      console.error(e);
+      aviso("No se pudieron apagar las notificaciones. Probá de nuevo.");
+    }
+    pintarEstadoNotif();
+  }
 });
 
 dlgConfig.addEventListener("submit", async (ev) => {
@@ -1311,6 +1374,62 @@ dlgConfig.addEventListener("submit", async (ev) => {
       boton.disabled = false;
     }
   }
+});
+
+// ---- Notificaciones --------------------------------------------------------------------------
+// Ver docs/notificaciones.js. Por defecto están ACTIVAS: al ingresar, si falta el permiso de este dispositivo, un cartel
+// lo ofrece (el navegador exige un toque de la persona para pedirlo). En Configuración se pueden apagar y encender.
+
+const avisoNotif = $("#aviso-notif");
+
+function pintarAvisoNotif() {
+  avisoNotif.hidden = !(notif && estadoNotif.tipo === "por-activar" && !notif.estaPospuesta());
+}
+
+/** Actualiza la sección "Notificaciones" de Configuración (si el cuadro está abierto) y el cartel. */
+function pintarEstadoNotif() {
+  const lugar = $("#cfg-notif");
+  if (lugar) lugar.innerHTML = htmlNotificaciones(estadoNotif);
+  pintarAvisoNotif();
+}
+
+async function iniciarNotificaciones() {
+  if (!notif) return pintarAvisoNotif();
+  const actual = notif; // por si cambia la sesión mientras se espera
+  try {
+    estadoNotif = await actual.iniciar();
+  } catch (e) {
+    console.error(e);
+    errorNotif = e;
+    estadoNotif = await actual.estado().catch(() => ({ tipo: "por-activar" }));
+    render();
+  }
+  if (notif === actual) pintarEstadoNotif();
+}
+
+/** Activar (desde el cartel o desde Configuración): hay que llamarla desde un toque de la persona. */
+async function activarNotificaciones() {
+  if (!notif) return;
+  try {
+    estadoNotif = await notif.activar();
+    errorNotif = null;
+    render();
+  } catch (e) {
+    console.error(e);
+    errorNotif = e;
+    estadoNotif = await notif.estado().catch(() => ({ tipo: "por-activar" }));
+    aviso(e?.code === "permission-denied"
+      ? "No se pudieron activar: falta actualizar las reglas de Firebase."
+      : "No se pudieron activar las notificaciones. Probá de nuevo.");
+    render();
+  }
+  pintarEstadoNotif();
+}
+
+$("#btn-notif-activar").addEventListener("click", activarNotificaciones);
+$("#btn-notif-luego").addEventListener("click", () => {
+  notif?.posponer();
+  pintarAvisoNotif();
 });
 
 // ---- Lupa: buscar y filtrar por rubro ------------------------------------------------------

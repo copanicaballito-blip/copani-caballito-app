@@ -82,6 +82,30 @@ Segunda solapa (abajo): sirve para decidir qué pagar hoy sabiendo con cuánta p
 
 Al abrir la app se ve una portada con el logo y, al pie, el número de versión.
 
+## Notificaciones
+
+La app te avisa en el celular, a todos los usuarios, de:
+
+- **Vencimientos del día:** todos los días a las 8:05, "Hoy vencen N gastos" con los nombres y el total a pagar.
+- **Pago registrado:** quién pagó, cuánto, de qué gasto y cuánto saldo queda.
+- **Cuenta saldada:** cuando un pago deja un gasto totalmente pagado.
+
+Vienen **activas por defecto**: al ingresar, la app te pregunta si querés recibirlas (tocá **Activar** y aceptá). En el engranaje → *Notificaciones* se encienden y apagan en cada dispositivo, y hay un botón para ver una notificación de prueba.
+
+- **iPhone:** hace falta iOS 16.4 o más y tener la app instalada en la pantalla de inicio (abrirla desde el ícono, no desde Safari).
+- **Demora:** los avisos de pagos llegan **unos minutos después** (entre 5 y 15), no al instante.
+
+### Ponerlas en marcha (una sola vez)
+
+1. **Reglas de Firebase:** pegar de nuevo [`firebase/firestore.rules`](firebase/firestore.rules) (desde `function gastoValido(g) {` hasta el final) y Publicar.
+2. **Usuario "robot":** Firebase → Authentication → Agregar usuario (puede ser un email inventado, con una contraseña larga). Agregar ese email a la lista `autorizado()` de las reglas y publicar.
+3. **GitHub → Settings → Secrets and variables → Actions:** cargar `ROBOT_EMAIL` y `ROBOT_CLAVE` (los del paso 2).
+4. **Fusionar a `main`:** GitHub solo corre los horarios del archivo que está en la rama principal.
+5. **En cada celular:** abrir la app y tocar **Activar**.
+6. **Probar:** GitHub → Actions → *Notificaciones push* → **Run workflow** (tipo `eventos`, prueba tildada). Llega una notificación de prueba a todos los dispositivos.
+
+Cosas a saber: GitHub puede **atrasar** los horarios; si el repositorio pasa **60 días sin cambios** desactiva los horarios (se reactivan en Actions → *Enable workflow*); el repositorio tiene que seguir **público**.
+
 ## Actualizaciones de la app
 
 Cuando se publica una versión nueva, quienes tienen la app instalada ven un aviso azul arriba al abrirla (o al volver a ella):
@@ -106,6 +130,6 @@ El link de la app queda en `https://copanicaballito-blip.github.io/copani-caball
 
 ## Para quien desarrolla
 
-Detalles técnicos en [CLAUDE.md](CLAUDE.md). Tests: `npm test`. Después de cambiar algo en `docs/`, correr
+Detalles técnicos en [CLAUDE.md](CLAUDE.md). Tests: `npm ci --prefix automatizacion` (una vez) y `npm test`. Después de cambiar algo en `docs/`, correr
 `npm run actualizar-version` (genera el sello que usa el aviso de actualización; si se olvida, `npm test` falla). Al publicar algo
 nuevo para el equipo, subir antes el campo `version` de `package.json` (es el número que se ve en la portada y en Configuración).

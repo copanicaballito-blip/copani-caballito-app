@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { htmlConfirmarPagos, htmlDisponibilidad, partesVivas, conPuntos } from "../docs/vista-disponibilidad.js";
-import { htmlConfig, htmlEstadoVersion } from "../docs/vista-config.js";
+import { htmlConfig, htmlEstadoVersion, htmlNotificaciones } from "../docs/vista-config.js";
 import { agregarPago, gastosAPagar, hoyISO, pagosDelPlan } from "../docs/logica.js";
 
 const HOY = "2026-12-10";
@@ -107,4 +107,32 @@ test("Configuración: con cuenta (nube) ofrece contraseña, email y cerrar sesi�
   const demo = htmlConfig({ modo: "demo", email: "demo", puedeCambiarEmail: false, version, estadoVersion: { hay: "al-dia" } });
   assert.ok(demo.includes("modo demo") && !demo.includes('id="form-clave"') && !demo.includes('data-config="salir"') && demo.includes("1.1.0"));
   assert.ok(htmlConfig({ modo: "demo", email: "", puedeCambiarEmail: false, version: { numero: "1.1.0", fecha: "" }, estadoVersion: { hay: "al-dia" } }).includes("—"), "sin fecha muestra un guion");
+});
+
+test("Notificaciones en Configuración: cada estado dice qué pasa y qué hacer", () => {
+  const activas = htmlNotificaciones({ tipo: "activas" });
+  assert.ok(activas.includes('data-config="notif" checked') && !activas.includes("disabled"), "interruptor encendido y usable");
+  assert.ok(activas.includes("vencimientos del día") && activas.includes("cada pago registrado") && activas.includes("cuenta saldada"));
+  assert.ok(activas.includes('data-config="notif-probar"'), "se puede ver una notificación de prueba");
+  for (const tipo of ["apagadas", "por-activar"]) {
+    const html = htmlNotificaciones({ tipo });
+    assert.ok(html.includes('data-config="notif"') && !html.includes("checked") && !html.includes("disabled"), `${tipo}: apagado pero se puede encender`);
+    assert.ok(!html.includes("notif-probar"));
+  }
+  assert.ok(htmlNotificaciones({ tipo: "por-activar" }).includes("falta tu permiso"));
+  const bloqueadas = htmlNotificaciones({ tipo: "bloqueadas" });
+  assert.ok(bloqueadas.includes("disabled") && bloqueadas.includes("ajustes del navegador"));
+  const ios = htmlNotificaciones({ tipo: "no-soportado", motivo: "ios-sin-instalar" });
+  assert.ok(ios.includes("disabled") && ios.includes("Agregar a pantalla de inicio") && ios.includes("iOS 16.4"));
+  assert.ok(htmlNotificaciones({ tipo: "no-soportado", motivo: "navegador" }).includes("Este navegador no permite"));
+  assert.ok(htmlNotificaciones({ tipo: "revisando" }).includes("Comprobando"));
+});
+
+test("Configuración: la sección Notificaciones está con cuenta (nube) y no en la demo", () => {
+  const version = { numero: "1.2.0", fecha: "2026-12-05" };
+  const nube = htmlConfig({ modo: "nube", email: "a@b.c", puedeCambiarEmail: true, version, estadoVersion: { hay: "al-dia" }, estadoNotif: { tipo: "activas" } });
+  assert.ok(nube.includes("Notificaciones") && nube.includes('id="cfg-notif"') && nube.includes('data-config="notif" checked'));
+  assert.ok(nube.indexOf("Notificaciones") < nube.indexOf("Acerca de la app"));
+  const demo = htmlConfig({ modo: "demo", email: "demo", puedeCambiarEmail: false, version, estadoVersion: { hay: "al-dia" } });
+  assert.ok(!demo.includes('id="cfg-notif"'));
 });

@@ -34,7 +34,7 @@ test("la versión guardada corresponde al contenido actual de docs/ (si falla: n
 
 test("la lista de archivos a refrescar incluye el código de la app y deja afuera imágenes y version.json", () => {
   const lista = archivosParaRefrescar(docs);
-  for (const necesario of ["index.html", "app.js", "datos.js", "logica.js", "reporte.js", "xlsx.js", "actualizacion.js", "version.js", "estilos.css", "firebase-config.js", "manifest.webmanifest"]) {
+  for (const necesario of ["index.html", "app.js", "datos.js", "logica.js", "reporte.js", "xlsx.js", "actualizacion.js", "notificaciones.js", "sw.js", "version.js", "estilos.css", "firebase-config.js", "manifest.webmanifest"]) {
     assert.ok(lista.includes(necesario), `falta ${necesario}`);
   }
   assert.ok(!lista.some((a) => a.endsWith(".png")), "las imágenes no se vuelven a bajar");

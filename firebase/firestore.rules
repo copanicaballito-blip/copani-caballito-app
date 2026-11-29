@@ -76,6 +76,38 @@ service cloud.firestore {
         && d.get("por", "") is string && d.get("por", "").size() <= 120;
     }
 
+    // Evento de pago (notificaciones): la app lo crea al registrar un pago; el programa de envío (GitHub Actions, con una
+    // cuenta "robot" que también figura en `autorizado`) manda la notificación y lo marca como enviado.
+    function eventoValido(e) {
+      return e.keys().hasOnly(["tipo", "creadoEn", "descripcion", "fechaPago", "montoGasto", "monto", "saldo", "por", "enviado"])
+        && e.tipo in ["pago", "saldada"] && e.enviado == false
+        && e.creadoEn is string && e.creadoEn.size() <= 40
+        && e.descripcion is string && e.descripcion.size() <= 120
+        && e.fechaPago is string && e.fechaPago.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+        && e.montoGasto is int && e.monto is int && e.monto > 0 && e.saldo is int && e.saldo >= 0
+        && e.get("por", "") is string && e.get("por", "").size() <= 120;
+    }
+
+    // Dispositivo que recibe notificaciones: la dirección que da su navegador y las dos claves para cifrar los mensajes.
+    function suscripcionValida(s) {
+      return s.keys().hasOnly(["endpoint", "p256dh", "auth", "email", "creadoEn", "agente"])
+        && s.endpoint is string && s.endpoint.matches("^https://.*") && s.endpoint.size() <= 600
+        && s.p256dh is string && s.p256dh.size() <= 200
+        && s.auth is string && s.auth.size() <= 100
+        && s.get("email", "") is string && s.get("email", "").size() <= 120
+        && s.get("creadoEn", "") is string && s.get("creadoEn", "").size() <= 40
+        && s.get("agente", "") is string && s.get("agente", "").size() <= 200;
+    }
+
+    // Claves con las que el programa de envío firma las notificaciones (VAPID). Las crea la app la primera vez que alguien
+    // activa las notificaciones y no se modifican: cambiarlas dejaría sin efecto todas las suscripciones.
+    function clavesPushValidas(c) {
+      return c.keys().hasOnly(["publica", "privada", "creadaEn"])
+        && c.publica is string && c.publica.size() <= 120
+        && c.privada is string && c.privada.size() <= 120
+        && c.get("creadaEn", "") is string && c.get("creadaEn", "").size() <= 40;
+    }
+
     match /gastos/{id} {
       allow read, delete: if permitido();
       allow create, update: if permitido() && gastoValido(request.resource.data);
@@ -107,6 +139,37 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(["email", "creadoEn"])
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.creadoEn is string && request.resource.data.creadoEn.size() <= 40;
+      allow update, delete: if false;
+    }
+
+    // Cada pago registrado. Lo único que se puede cambiar después de creado es marcarlo como enviado.
+    match /eventos/{id} {
+      allow read: if permitido();
+      allow create: if permitido() && eventoValido(request.resource.data);
+      allow update: if permitido()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["enviado", "enviadoEn"])
+        && request.resource.data.enviado == true;
+      allow delete: if false;
+    }
+
+    // Dispositivos que reciben notificaciones. Cada dispositivo se anota y se da de baja solo; el programa de envío
+    // también borra los que el servicio de push informa que ya no existen.
+    match /suscripciones/{id} {
+      allow read, delete: if permitido();
+      allow create, update: if permitido() && suscripcionValida(request.resource.data);
+    }
+
+    // Claves de envío: se crean una sola vez.
+    match /config/{id} {
+      allow read: if permitido();
+      allow create: if permitido() && id == "push" && clavesPushValidas(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // Marca de "este aviso ya se mandó hoy" (vencimientos-aaaa-mm-dd): evita mandarlo dos veces.
+    match /informes/{id} {
+      allow read: if permitido();
+      allow create: if permitido() && request.resource.data.keys().hasOnly(["tipo", "enviadoEn"]);
       allow update, delete: if false;
     }
   }

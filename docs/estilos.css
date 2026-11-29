@@ -312,3 +312,21 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .pagos-resumen { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 6px; }
 .pagos-resumen li { display: flex; justify-content: space-between; gap: 10px; background: var(--fondo); border-radius: 10px; padding: 8px 10px; font-size: .92rem; }
 .pagos-resumen small { display: block; color: var(--suave); }
+
+/* ---- Cartel para activar notificaciones e interruptor de Configuración ------------------------- */
+.aviso-notif {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  padding: 10px 16px; background: #e8f5e9; color: #1b4d20; border-bottom: 1px solid #a5d6a7; font-size: .92rem;
+}
+.aviso-notif-texto { flex: 1 1 210px; }
+.aviso-notif-botones { display: flex; gap: 8px; }
+.aviso-notif button { min-height: 40px; padding: 6px 14px; }
+.interruptor { display: flex; align-items: center; gap: 12px; min-height: 48px; margin: 0; color: var(--texto); font-size: 1rem; cursor: pointer; }
+.interruptor input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.interruptor .pista { flex: 0 0 auto; width: 52px; height: 30px; border-radius: 999px; background: #b9aea8; position: relative; transition: background .2s; }
+.interruptor .pista::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .2s; }
+.interruptor input:checked + .pista { background: var(--pagado); }
+.interruptor input:checked + .pista::after { transform: translateX(22px); }
+.interruptor input:disabled + .pista { opacity: .45; }
+.interruptor input:focus-visible + .pista { outline: 3px solid #1a73e8; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .interruptor .pista, .interruptor .pista::after { transition: none; } }
