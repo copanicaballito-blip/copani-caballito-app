@@ -7,10 +7,14 @@ import {
   expandirRecurrentes, crearSerie, aplicarEdicion, conOcurrencia, dejarDeRepetir, filasDelMes,
   agregarPago, quitarPago, textoVencimiento, formatoPesos, formatoFecha,
   parseMonto, validarGasto, validarPago, venceHoy,
+  FUENTES, gastosAPagar, fuentePorDefecto, sugerirPlan, limpiarPlan, errorDelPlan, pagosDelPlan,
+  disponibleDespuesDePagar, resumenPlan, parseDisponible, disponiblesDe,
 } from "./logica.js";
+import { htmlDisponibilidad, htmlConfirmarPagos, partesVivas, conPuntos } from "./vista-disponibilidad.js";
+import { htmlConfig, htmlEstadoVersion } from "./vista-config.js";
 import { crearReporteXlsx, nombreArchivoReporte, fechaCorta } from "./reporte.js";
 import { TIPO_XLSX } from "./xlsx.js";
-import { VERSION } from "./version.js";
+import { VERSION, NUMERO, FECHA } from "./version.js";
 import { INTERVALO_MS, actualizarAhora, consultarVersion, hayVersionNueva } from "./actualizacion.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -21,6 +25,8 @@ const contenido = $("#contenido");
 const dlgDetalle = $("#dlg-detalle");
 const dlgForm = $("#dlg-form");
 const dlgReportes = $("#dlg-reportes");
+const dlgConfig = $("#dlg-config");
+const dlgPagos = $("#dlg-pagos");
 const formGasto = $("#form-gasto");
 
 let datos = null;
@@ -47,6 +53,14 @@ let editando = null; // gasto que se está editando; null = gasto nuevo
 let buscando = false; // ¿está abierta la lupa?
 let busqueda = ""; // texto escrito en la lupa
 let rubroSel = ""; // filtro por rubro: "" = todos, SIN_RUBRO = sin rubro, o la clave de un rubro
+let pestana = "gastos"; // solapa abierta: "gastos" o "disponibilidad"
+let disp = null; // lo disponible en cada lugar (documento compartido); null = todavía no se cargó nada
+let errorDisp = null; // no es grave: si falla, lo demás sigue andando
+let plan = {}; // lo que se piensa pagar hoy: { [idGasto]: { fuente, monto } }
+let planDia = hoyISO(); // día al que corresponde el plan (al cambiar el día se borra)
+let escrito = {}; // lo que se está escribiendo en los campos de Disponibilidad (para no pisarlo al redibujar)
+let puedeCambiarEmail = null; // null = comprobando; true = la persona ya está registrada por identificador; false = las reglas no lo permiten todavía
+const CLAVE_PLAN = "copani-plan-v1";
 
 // Opciones de forma de pago y de rubro (formulario y buscador)
 formGasto.formaPago.innerHTML =
@@ -66,6 +80,7 @@ async function iniciar() {
   } catch (e) {
     console.error(e);
     contenido.innerHTML = `<p class="error">No se pudo cargar la app. Revisá la conexión y recargá la página.</p>`;
+    programarPortada();
     return;
   }
   $("#aviso-demo").hidden = datos.modo !== "demo";
@@ -79,6 +94,11 @@ async function iniciar() {
     errorNube = null;
     errorRecurrentes = null;
     errorCierres = null;
+    disp = null;
+    errorDisp = null;
+    escrito = {};
+    puedeCambiarEmail = null;
+    plan = u ? leerPlan() : {};
     listoGastos = listoRec = listoCierres = false;
     cargando = Boolean(u);
     if (u) {
@@ -122,10 +142,30 @@ async function iniciar() {
           render();
         },
       );
+      const dejarDeEscucharDisp = datos.escucharDisponibilidad(
+        (d) => {
+          // Si se está escribiendo en un campo, lo que hay escrito no se pisa con lo que llega de la nube.
+          const campo = document.activeElement?.dataset?.disp;
+          disp = d && campo && disp ? { ...d, [campo]: disp[campo] } : d;
+          errorDisp = null;
+          render();
+        },
+        (e) => {
+          console.error(e);
+          errorDisp = e;
+          render();
+        },
+      );
+      // Se registra a la persona por su identificador, para que cambiar el email de ingreso no le quite el acceso.
+      datos.inscribirUsuario()
+        .then((ok) => { puedeCambiarEmail = Boolean(ok); })
+        .catch((e) => { console.error(e); puedeCambiarEmail = false; })
+        .finally(() => { if (dlgConfig.open) pintarConfig(); });
       desuscribir = () => {
         dejarDeEscucharGastos();
         dejarDeEscucharRecurrentes();
         dejarDeEscucharCierres();
+        dejarDeEscucharDisp();
       };
     }
     render();
@@ -144,23 +184,30 @@ function textoAvisoReglas() {
   const faltan = [];
   if (errorRecurrentes?.code === "permission-denied") faltan.push("los gastos recurrentes");
   if (errorCierres?.code === "permission-denied") faltan.push("los reportes de meses cerrados");
+  if (errorDisp?.code === "permission-denied") faltan.push("los datos de Disponibilidad y Pagos");
   if (faltan.length) {
     return `Todavía no están habilitados ${faltan.join(" ni ")}: falta actualizar las reglas de Firebase (Firestore → Reglas). Lo demás funciona normal.`;
   }
-  const otro = errorRecurrentes ?? errorCierres;
+  const otro = errorRecurrentes ?? errorCierres ?? errorDisp;
   return `No se pudieron cargar algunos datos (${otro?.code ?? otro?.message ?? "error desconocido"}).`;
 }
 
 function render() {
   diaMostrado = hoyISO();
   mezclar();
-  $("#btn-salir").hidden = !(usuario && datos.modo === "nube");
-  $("#btn-nuevo").hidden = !usuario || Boolean(errorNube);
+  programarPortada();
   const hayLista = Boolean(usuario) && !errorNube;
-  $("#btn-buscar").hidden = !hayLista;
-  $("#btn-reportes").hidden = !hayLista;
-  $("#buscador").hidden = !(hayLista && buscando);
-  const conAviso = hayLista && Boolean(errorRecurrentes || errorCierres);
+  const enGastos = pestana === "gastos";
+  $("#btn-config").hidden = !usuario;
+  $("#btn-nuevo").hidden = !hayLista || !enGastos;
+  $("#btn-buscar").hidden = !hayLista || !enGastos;
+  $("#btn-reportes").hidden = !hayLista || !enGastos;
+  $("#buscador").hidden = !(hayLista && enGastos && buscando);
+  $("#pestanas").hidden = !hayLista;
+  for (const boton of document.querySelectorAll("#pestanas [data-pestana]")) {
+    boton.setAttribute("aria-selected", String(boton.dataset.pestana === pestana));
+  }
+  const conAviso = hayLista && Boolean(errorRecurrentes || errorCierres || errorDisp);
   $("#aviso-reglas").hidden = !conAviso;
   if (conAviso) $("#aviso-reglas").textContent = textoAvisoReglas();
   if (!usuario) return pintarLogin();
@@ -169,7 +216,8 @@ function render() {
     contenido.innerHTML = `<p class="vacio">Cargando gastos…</p>`;
     return;
   }
-  pintarLista();
+  if (enGastos) pintarLista();
+  else pintarDisponibilidad();
   if (detalleId) pintarDetalle();
   if (dlgReportes.open) pintarReportes();
   cerrarMesesTerminados();
@@ -269,7 +317,7 @@ function pintarError() {
     <div class="tarjeta">
       <h2>Cuenta no autorizada</h2>
       <p>Ingresaste como <strong>${esc(usuario?.email ?? "")}</strong>, pero esa cuenta no tiene permiso para ver los gastos.</p>
-      <p class="nota">Si es tu cuenta: el email tiene que estar escrito igual (en minúsculas) en las reglas de Firebase, y las reglas tienen que estar publicadas. Si usaste otra cuenta, tocá “Salir” y entrá con la correcta. Si no sos el dueño, pedile acceso.</p>
+      <p class="nota">Si es tu cuenta: el email tiene que estar escrito igual (en minúsculas) en las reglas de Firebase, y las reglas tienen que estar publicadas. Si usaste otra cuenta, tocá el engranaje (⚙) → “Cerrar sesión” y entrá con la correcta. Si no sos el dueño, pedile acceso.</p>
     </div>`
     : `
     <div class="tarjeta">
@@ -489,6 +537,8 @@ function cerrarDialogos() {
   detalleId = null;
   if (dlgDetalle.open) dlgDetalle.close();
   if (dlgForm.open) dlgForm.close();
+  if (dlgConfig.open) dlgConfig.close();
+  if (dlgPagos.open) dlgPagos.close();
 }
 
 dlgDetalle.addEventListener("close", () => {
@@ -804,50 +854,75 @@ function aviso(texto) {
 
 // ---- Aviso de versión nueva ----------------------------------------------------------------
 // Ver docs/actualizacion.js. Se revisa al abrir la app (también en la pantalla de ingreso), al volver a ella y cada
-// 10 minutos. El aviso queda hasta que se actualiza; "Más tarde" lo oculta una hora.
+// 10 minutos. El aviso queda hasta que se actualiza; "Más tarde" lo oculta una hora. Configuración → "Acerca de" muestra
+// lo mismo (versión instalada y si hay otra publicada) y permite buscar y actualizar a mano.
 
 const avisoVersion = $("#aviso-version");
 const CLAVE_ACTUALIZANDO = "copani-actualizando"; // sessionStorage: versión a la que se intentó actualizar
 const OCULTAR_MS = 60 * 60 * 1000;
-let versionNueva = null; // { version, fecha, archivos } cuando hay una versión publicada distinta de la cargada
+let versionNueva = null; // { version, numero, fecha, archivos } cuando hay una versión publicada distinta de la cargada
 let ocultaHasta = 0;
 let ultimaBusqueda = 0;
+let consultando = false;
+let consultaOk = false; // ¿se pudo comprobar la versión publicada?
 
 function fijarAltoBarra() {
   document.documentElement.style.setProperty("--alto-barra", `${$(".barra").offsetHeight}px`);
 }
 window.addEventListener("resize", () => { if (!avisoVersion.hidden) fijarAltoBarra(); });
 
+function estadoVersionActual() {
+  if (consultando) return { hay: "revisando" };
+  if (versionNueva) return { hay: "nueva", remota: versionNueva };
+  return { hay: consultaOk ? "al-dia" : "sin-datos" };
+}
+
+/** Actualiza la línea de estado de "Acerca de" (si el cuadro está abierto). */
+function pintarEstadoVersion() {
+  const lugar = $("#cfg-version-estado");
+  if (lugar) lugar.innerHTML = htmlEstadoVersion(estadoVersionActual());
+}
+
 function pintarAvisoVersion() {
   const mostrar = Boolean(versionNueva) && Date.now() >= ocultaHasta;
   avisoVersion.hidden = !mostrar;
   if (!mostrar) return;
-  $("#version-fecha").textContent = versionNueva.fecha ? ` (${formatoFecha(versionNueva.fecha)})` : "";
+  const cual = [versionNueva.numero, versionNueva.fecha ? formatoFecha(versionNueva.fecha) : ""].filter(Boolean).join(" · ");
+  $("#version-fecha").textContent = cual ? ` (${cual})` : "";
   fijarAltoBarra();
 }
 
-async function buscarActualizacion() {
-  if (Date.now() - ultimaBusqueda < 60 * 1000) return; // al ir y volver de la app varias veces seguidas, no se insiste
+async function buscarActualizacion({ forzar = false } = {}) {
+  if (!forzar && Date.now() - ultimaBusqueda < 60 * 1000) return; // al ir y volver de la app varias veces seguidas, no se insiste
   ultimaBusqueda = Date.now();
+  consultando = true;
+  pintarEstadoVersion();
   const remota = await consultarVersion();
-  if (!remota) return; // sin conexión o respuesta rara: se deja todo como estaba
-  versionNueva = hayVersionNueva(VERSION, remota) ? remota : null;
+  consultando = false;
+  if (remota) {
+    consultaOk = true;
+    versionNueva = hayVersionNueva(VERSION, remota) ? remota : null;
+  } else if (forzar) {
+    consultaOk = false; // sin conexión o respuesta rara: no se puede asegurar nada (el aviso que ya hubiera se conserva)
+  }
   pintarAvisoVersion();
+  pintarEstadoVersion();
 }
 
-$("#btn-actualizar").addEventListener("click", async (ev) => {
+/** "Actualizar ahora" (del aviso y de Configuración). `botones` son los botones que se bloquean mientras tanto. */
+async function actualizarYa(botones) {
   if (!versionNueva) return;
-  const boton = ev.currentTarget;
-  boton.disabled = true;
-  boton.textContent = "Actualizando…";
+  const textos = botones.map((b) => b.textContent);
+  botones.forEach((b) => { b.disabled = true; b.textContent = "Actualizando…"; });
   try { sessionStorage.setItem(CLAVE_ACTUALIZANDO, versionNueva.version); } catch { /* sin almacenamiento: no pasa nada */ }
   const resultado = await actualizarAhora({ archivos: versionNueva.archivos });
   if (resultado.ok) return; // la página se recarga sola
   try { sessionStorage.removeItem(CLAVE_ACTUALIZANDO); } catch { /* idem */ }
-  boton.disabled = false;
-  boton.textContent = "Actualizar ahora";
+  botones.forEach((b, i) => { b.disabled = false; b.textContent = textos[i]; });
   aviso("No se pudo actualizar. Revisá la conexión e intentá de nuevo.");
-});
+}
+
+$("#btn-actualizar").addEventListener("click", (ev) => actualizarYa([ev.currentTarget]));
 
 $("#btn-actualizar-luego").addEventListener("click", () => {
   ocultaHasta = Date.now() + OCULTAR_MS;
@@ -870,6 +945,373 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("online", buscarActualizacion);
 setInterval(buscarActualizacion, INTERVALO_MS);
 buscarActualizacion();
+
+// ---- Portada --------------------------------------------------------------------------------
+// Logo sobre el rojo de Copani y la versión al pie. Se muestra al abrir (sigue a la pantalla de arranque del sistema,
+// que no admite texto) y se va sola cuando la app está lista, o al tocarla. El CSS también la oculta pasados unos
+// segundos, por si algo fallara.
+
+const portada = $("#portada");
+const PORTADA_MS = 1500; // lo mínimo que se ve, para que dé tiempo a leer la versión
+let portadaProgramada = false;
+$("#portada-version").textContent = NUMERO;
+
+function ocultarPortada() {
+  if (!portada.isConnected || portada.classList.contains("oculta")) return;
+  portada.classList.add("oculta");
+  setTimeout(() => portada.remove(), 500);
+}
+portada.addEventListener("click", ocultarPortada);
+
+function programarPortada() {
+  if (portadaProgramada) return;
+  portadaProgramada = true;
+  setTimeout(ocultarPortada, Math.max(0, PORTADA_MS - performance.now()));
+}
+
+// ---- Solapas ---------------------------------------------------------------------------------
+
+$("#pestanas").addEventListener("click", (ev) => {
+  const boton = ev.target.closest("[data-pestana]");
+  if (!boton || boton.dataset.pestana === pestana) return;
+  pestana = boton.dataset.pestana;
+  escrito = {};
+  render();
+  window.scrollTo(0, 0);
+});
+
+// ---- Disponibilidad y Pagos ------------------------------------------------------------------
+// Ver docs/vista-disponibilidad.js (cómo se ve) y "Disponibilidad y pagos" en docs/logica.js (las cuentas).
+
+function leerPlan() {
+  try {
+    const guardado = JSON.parse(localStorage.getItem(CLAVE_PLAN) ?? "null");
+    return guardado?.dia === hoyISO() && guardado.plan && typeof guardado.plan === "object" ? guardado.plan : {};
+  } catch {
+    return {};
+  }
+}
+
+function guardarPlan() {
+  try { localStorage.setItem(CLAVE_PLAN, JSON.stringify({ dia: hoyISO(), plan })); } catch { /* sin almacenamiento: el plan vive hasta cerrar la app */ }
+}
+
+function pintarDisponibilidad() {
+  const hoy = hoyISO();
+  if (planDia !== hoy) { // pasó la medianoche: el plan era "de hoy"
+    plan = {};
+    escrito = {};
+    planDia = hoy;
+    guardarPlan();
+  }
+  plan = limpiarPlan(plan, gastosAPagar(gastos, hoy)); // sale lo que ya no corresponde (p. ej. lo que pagó otra persona)
+
+  // Mientras se escribe, el campo no pierde el foco ni el cursor al redibujar.
+  const activo = document.activeElement;
+  const foco = activo?.dataset?.foco ?? null;
+  let cursor = null;
+  try { cursor = activo?.selectionStart ?? null; } catch { cursor = null; }
+
+  contenido.innerHTML = htmlDisponibilidad({ gastos, hoy, disp, plan, escrito });
+
+  if (foco) {
+    const el = [...contenido.querySelectorAll("[data-foco]")].find((e) => e.dataset.foco === foco);
+    if (el) {
+      el.focus({ preventScroll: true });
+      try { if (cursor !== null) el.setSelectionRange(cursor, cursor); } catch { /* checkbox o lista: no tiene cursor */ }
+    }
+  }
+}
+
+/**
+ * Redibuja SOLO lo que depende de lo escrito (totales, tabla, barra, "queda en…"), sin tocar los campos. Es lo que se
+ * usa mientras se escribe: si el campo se reemplazara con cada tecla, el navegador nunca avisaría que se terminó de
+ * escribir y el monto no se guardaría.
+ */
+function actualizarVivo() {
+  const partes = partesVivas({ gastos, hoy: hoyISO(), disp, plan });
+  const poner = (nombre, html) => {
+    const lugar = contenido.querySelector(`[data-vivo="${nombre}"]`);
+    if (lugar && lugar.innerHTML !== html) lugar.innerHTML = html;
+  };
+  poner("total", partes.total);
+  poner("resultado", partes.resultado);
+  poner("tabla", partes.tabla);
+  poner("barra", partes.barra);
+  for (const lugar of contenido.querySelectorAll("[data-queda]")) {
+    const q = partes.quedas[lugar.dataset.queda];
+    if (!q) continue;
+    lugar.textContent = q.texto;
+    lugar.classList.toggle("rojo", q.rojo);
+  }
+}
+
+/** Muestra en el campo el monto con puntos de mil (o vacío si es 0). */
+function mostrarEnCampo(selector, valor) {
+  const campo = contenido.querySelector(selector);
+  if (campo) campo.value = valor ? conPuntos(valor) : "";
+}
+
+/** Guarda un monto de "Disponible" (al terminar de escribirlo). */
+function guardarDisponible(fuente) {
+  const clave = `disp:${fuente}`;
+  if (!(clave in escrito)) return; // ya se guardó (el navegador avisa por dos caminos: change y focusout)
+  const texto = escrito[clave];
+  delete escrito[clave];
+  const valor = parseDisponible(texto);
+  if (valor === null) {
+    aviso("Escribí solo números, por ejemplo 150000.");
+    mostrarEnCampo(`[data-disp="${fuente}"]`, disponiblesDe(disp)[fuente]); // vuelve a mostrar el último monto válido
+    return;
+  }
+  disp = { ...(disp ?? {}), [fuente]: valor };
+  mostrarEnCampo(`[data-disp="${fuente}"]`, valor);
+  actualizarVivo();
+  datos.guardarDisponibilidad({ [fuente]: valor }).catch(falloAlGuardar);
+}
+
+function pendientesDeHoy() {
+  return gastosAPagar(gastos, hoyISO());
+}
+
+function alternarGasto(id, marcado) {
+  const g = pendientesDeHoy().find((x) => x.id === id);
+  if (!g) return pintarDisponibilidad();
+  if (marcado) {
+    plan = { ...plan, [id]: { fuente: fuentePorDefecto(g, disp, plan), monto: saldoDe(g) } };
+  } else {
+    const { [id]: _quitado, ...resto } = plan;
+    plan = resto;
+    delete escrito[`plan:${id}`];
+  }
+  guardarPlan();
+  pintarDisponibilidad();
+}
+
+/** Confirma lo que se escribió en "Pagar ($)" de un gasto elegido (al terminar de escribirlo). */
+function cambiarMontoPlan(id) {
+  const clave = `plan:${id}`;
+  if (!(clave in escrito)) return;
+  const texto = escrito[clave];
+  delete escrito[clave];
+  const g = pendientesDeHoy().find((x) => x.id === id);
+  if (!g || !plan[id]) return pintarDisponibilidad();
+  const valor = parseMonto(texto);
+  const saldo = saldoDe(g);
+  if (valor === null || valor <= 0) {
+    aviso("Escribí cuánto vas a pagar, por ejemplo 50000.");
+  } else if (valor > saldo) {
+    aviso(`Lo que pagás no puede superar el saldo (${formatoPesos(saldo)}): se ajustó.`);
+    plan = { ...plan, [id]: { ...plan[id], monto: saldo } };
+  } else {
+    plan = { ...plan, [id]: { ...plan[id], monto: valor } };
+  }
+  guardarPlan();
+  const campo = [...contenido.querySelectorAll("[data-plan-monto]")].find((e) => e.dataset.planMonto === id);
+  if (campo) campo.value = conPuntos(plan[id].monto); // vuelve a mostrar el monto vigente (con puntos, o el anterior si lo escrito no servía)
+  actualizarVivo();
+}
+
+// Mientras se escribe se actualizan en vivo los totales (sin guardar todavía: se guarda al salir del campo).
+contenido.addEventListener("input", (ev) => {
+  const t = ev.target;
+  if (t.dataset?.disp) {
+    escrito[`disp:${t.dataset.disp}`] = t.value;
+    const valor = parseDisponible(t.value);
+    if (valor !== null) disp = { ...(disp ?? {}), [t.dataset.disp]: valor };
+    actualizarVivo();
+  } else if (t.dataset?.planMonto !== undefined) {
+    const id = t.dataset.planMonto;
+    escrito[`plan:${id}`] = t.value;
+    const valor = parseMonto(t.value);
+    if (valor !== null && valor > 0 && plan[id]) plan = { ...plan, [id]: { ...plan[id], monto: valor } };
+    actualizarVivo();
+  }
+});
+
+// Al terminar de escribir en un campo (el navegador avisa con "change" y/o al perder el foco) se guarda.
+const terminarCampo = (ev) => {
+  const t = ev.target;
+  if (t.dataset?.disp) guardarDisponible(t.dataset.disp);
+  else if (t.dataset?.planMonto !== undefined) cambiarMontoPlan(t.dataset.planMonto);
+};
+contenido.addEventListener("change", (ev) => {
+  const t = ev.target;
+  if (t.dataset?.planSel !== undefined) return alternarGasto(t.dataset.planSel, t.checked);
+  if (t.dataset?.planFuente !== undefined && plan[t.dataset.planFuente] && FUENTES.includes(t.value)) {
+    plan = { ...plan, [t.dataset.planFuente]: { ...plan[t.dataset.planFuente], fuente: t.value } };
+    guardarPlan();
+    return pintarDisponibilidad();
+  }
+  terminarCampo(ev);
+});
+contenido.addEventListener("focusout", (ev) => {
+  if (ev.target.isConnected) terminarCampo(ev); // (si el campo ya no está en pantalla, no es que la persona terminó de escribir)
+});
+
+contenido.addEventListener("click", (ev) => {
+  const accion = ev.target.closest("[data-accion]")?.dataset.accion;
+  if (accion === "plan-sugerir") {
+    plan = sugerirPlan(pendientesDeHoy(), disp);
+    escrito = {};
+    guardarPlan();
+    pintarDisponibilidad();
+    if (!Object.keys(plan).length) aviso("Con lo disponible no alcanza para pagar ningún gasto completo. Cargá lo que tenés o elegí a mano.");
+  } else if (accion === "plan-limpiar") {
+    plan = {};
+    escrito = {};
+    guardarPlan();
+    pintarDisponibilidad();
+  } else if (accion === "plan-registrar") {
+    const pendientes = pendientesDeHoy();
+    const error = errorDelPlan(plan, pendientes, disp);
+    if (error) return aviso(error);
+    $("#pagos-cuerpo").innerHTML = htmlConfirmarPagos({ pagos: pagosDelPlan(plan, pendientes, hoyISO()), disp, hoy: hoyISO() });
+    dlgPagos.showModal();
+  }
+});
+
+dlgPagos.addEventListener("click", (ev) => {
+  const accion = ev.target.closest("[data-accion]")?.dataset.accion;
+  if (accion === "pagos-cancelar") return dlgPagos.close();
+  if (accion !== "pagos-confirmar") return;
+  const hoy = hoyISO();
+  const pendientes = pendientesDeHoy(); // se vuelve a comprobar con lo que hay ahora (otra persona pudo haber pagado algo)
+  const error = errorDelPlan(plan, pendientes, disp);
+  if (error) {
+    $("#error-pagos").textContent = error;
+    return;
+  }
+  // Todo se calcula ANTES de registrar nada: cada pago redibuja la pantalla y el plan cambia sobre la marcha.
+  const pagos = pagosDelPlan(plan, pendientes, hoy);
+  const total = pagos.reduce((suma, p) => suma + p.monto, 0);
+  let descuento = null;
+  if ($("#descontar").checked) {
+    // Solo se tocan los lugares usados, para no pisar lo que otra persona haya cargado en los demás.
+    const usados = resumenPlan(plan, disp).porFuente;
+    const despues = disponibleDespuesDePagar(disp, plan);
+    descuento = {};
+    for (const f of FUENTES) if (usados[f].asignado > 0) descuento[f] = despues[f];
+  }
+  plan = {};
+  escrito = {};
+  guardarPlan();
+  for (const p of pagos) guardar(p.despues);
+  if (descuento) {
+    disp = { ...(disp ?? {}), ...descuento };
+    datos.guardarDisponibilidad(descuento).catch(falloAlGuardar);
+  }
+  dlgPagos.close();
+  aviso(`Se registraron ${pagos.length} ${pagos.length === 1 ? "pago" : "pagos"} por ${formatoPesos(total)}.`);
+  pintarDisponibilidad();
+});
+
+// ---- Configuración ---------------------------------------------------------------------------
+
+function pintarConfig() {
+  $("#config-cuerpo").innerHTML = htmlConfig({
+    modo: datos.modo,
+    email: usuario?.email ?? "",
+    puedeCambiarEmail: puedeCambiarEmail === true,
+    version: { numero: NUMERO, fecha: FECHA },
+    estadoVersion: estadoVersionActual(),
+  });
+}
+
+$("#btn-config").addEventListener("click", () => {
+  pintarConfig();
+  dlgConfig.showModal();
+  buscarActualizacion({ forzar: true }); // para que "Acerca de" diga si está al día
+});
+
+function mensajeCambioCuenta(e) {
+  switch (e?.code) {
+    case "auth/invalid-credential":
+    case "auth/wrong-password":
+      return "La contraseña actual no es correcta.";
+    case "auth/weak-password":
+      return "La contraseña nueva es muy débil: usá al menos 6 caracteres.";
+    case "auth/email-already-in-use":
+      return "Ese email ya lo usa otra cuenta.";
+    case "auth/invalid-email":
+      return "El email nuevo no es válido.";
+    case "auth/too-many-requests":
+      return "Demasiados intentos. Esperá unos minutos y probá de nuevo.";
+    case "auth/network-request-failed":
+      return "No hay conexión. Probá de nuevo.";
+    case "auth/requires-recent-login":
+    case "auth/user-token-expired":
+    case "auth/no-current-user":
+      return "Por seguridad, cerrá sesión, volvé a ingresar y probá de nuevo.";
+    case "auth/operation-not-allowed":
+      return "Firebase no permite este cambio (Authentication → Configuración de la consola).";
+    default:
+      return `No se pudo hacer el cambio (${e?.code ?? e?.message ?? "error desconocido"}). Probá de nuevo.`;
+  }
+}
+
+dlgConfig.addEventListener("click", (ev) => {
+  const accion = ev.target.closest("[data-config]")?.dataset.config;
+  if (accion === "cerrar") dlgConfig.close();
+  if (accion === "salir") {
+    dlgConfig.close();
+    datos.salir();
+  }
+  if (accion === "buscar") buscarActualizacion({ forzar: true });
+  if (accion === "actualizar") actualizarYa([ev.target.closest("[data-config]")]);
+});
+
+dlgConfig.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  const boton = f.querySelector("button.primario");
+
+  if (f.id === "form-clave") {
+    const error = $("#error-clave");
+    const ok = $("#ok-clave");
+    error.textContent = "";
+    ok.textContent = "";
+    if (!f.actual.value || !f.nueva.value || !f.repetir.value) error.textContent = "Completá los tres campos.";
+    else if (f.nueva.value.length < 6) error.textContent = "La contraseña nueva tiene que tener al menos 6 caracteres.";
+    else if (f.nueva.value !== f.repetir.value) error.textContent = "Las contraseñas nuevas no coinciden.";
+    else if (f.nueva.value === f.actual.value) error.textContent = "La contraseña nueva tiene que ser distinta de la actual.";
+    if (error.textContent) return;
+    boton.disabled = true;
+    try {
+      await datos.cambiarClave(f.actual.value, f.nueva.value);
+      f.reset();
+      ok.textContent = "Listo: cambiaste tu contraseña. La próxima vez ingresá con la nueva.";
+    } catch (e) {
+      console.error(e);
+      error.textContent = mensajeCambioCuenta(e);
+    } finally {
+      boton.disabled = false;
+    }
+  }
+
+  if (f.id === "form-email") {
+    const error = $("#error-email");
+    const ok = $("#ok-email");
+    error.textContent = "";
+    ok.textContent = "";
+    const nuevo = f.nuevo.value.trim();
+    if (!nuevo || !f.clave.value) error.textContent = "Completá el email nuevo y tu contraseña.";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nuevo)) error.textContent = "El email nuevo no es válido.";
+    else if (nuevo.toLowerCase() === (usuario?.email ?? "").toLowerCase()) error.textContent = "Ese ya es tu email de ingreso.";
+    if (error.textContent) return;
+    boton.disabled = true;
+    try {
+      await datos.pedirCambioEmail(f.clave.value, nuevo);
+      f.reset();
+      ok.textContent = `Te enviamos un mail a ${nuevo}. Abrí el link que trae para confirmar el cambio (revisá también spam). Hasta entonces seguís ingresando con ${usuario?.email ?? "tu email de siempre"}.`;
+    } catch (e) {
+      console.error(e);
+      error.textContent = mensajeCambioCuenta(e);
+    } finally {
+      boton.disabled = false;
+    }
+  }
+});
 
 // ---- Lupa: buscar y filtrar por rubro ------------------------------------------------------
 
@@ -896,7 +1338,5 @@ $("#sel-rubro").addEventListener("change", (ev) => {
   rubroSel = ev.target.value;
   render();
 });
-
-$("#btn-salir").addEventListener("click", () => datos.salir());
 
 iniciar();

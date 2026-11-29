@@ -2,9 +2,11 @@
 //  - "nube": Firebase (login con email y contraseña + Firestore). Se usa si firebase-config.js tiene apiKey.
 //  - "demo": datos de ejemplo en este navegador, sin login. Se usa mientras no haya apiKey.
 //
-// Tres colecciones: `gastos` (gastos de una sola vez), `recurrentes` (una serie por cada gasto que se
-// repite todos los meses; ver "Gastos recurrentes" en logica.js) y `cierres` (una copia congelada de cada
-// mes terminado, de donde sale su Excel; ver "Reporte mensual" en logica.js).
+// Colecciones: `gastos` (gastos de una sola vez), `recurrentes` (una serie por cada gasto que se repite todos
+// los meses; ver "Gastos recurrentes" en logica.js), `cierres` (una copia congelada de cada mes terminado, de
+// donde sale su Excel; ver "Reporte mensual" en logica.js), `disponibilidad` (un solo documento, "actual", con lo
+// que hay en Mercado Pago, Mercado Pago Futuro, Galicia y Efectivo; lo ven y lo cargan todos) y `usuarios` (un
+// documento por persona, con su identificador, para que cambiar el email de ingreso no le quite el acceso).
 import { firebaseConfig } from "./firebase-config.js";
 import { hoyISO, mesDe, crearSerie } from "./logica.js";
 
@@ -12,6 +14,7 @@ const VERSION_FIREBASE = "12.19.0"; // la misma que usa el formulario web de Lav
 const CLAVE_DEMO = "copani-demo-gastos-v1";
 const CLAVE_DEMO_REC = "copani-demo-recurrentes-v1";
 const CLAVE_DEMO_CIERRES = "copani-demo-cierres-v1";
+const CLAVE_DEMO_DISP = "copani-demo-disponibilidad-v1";
 
 export async function crearDatos() {
   return firebaseConfig.apiKey ? crearNube() : crearDemo();
@@ -35,7 +38,9 @@ async function crearNube() {
   const coleccion = fs.collection(db, "gastos");
   const coleccionRec = fs.collection(db, "recurrentes");
   const coleccionCierres = fs.collection(db, "cierres");
+  const refDisponibilidad = fs.doc(db, "disponibilidad", "actual");
   const lista = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const sinSesion = () => Object.assign(new Error("No hay una sesión iniciada"), { code: "auth/no-current-user" });
 
   return {
     modo: "nube",
@@ -50,6 +55,35 @@ async function crearNube() {
     },
     restablecerClave(email) {
       return auth.sendPasswordResetEmail(a, email);
+    },
+    /** Cambia la contraseña. Firebase exige haber ingresado hace poco: se vuelve a verificar la contraseña actual. */
+    async cambiarClave(actual, nueva) {
+      const u = a.currentUser;
+      if (!u?.email) throw sinSesion();
+      await auth.reauthenticateWithCredential(u, auth.EmailAuthProvider.credential(u.email, actual));
+      await auth.updatePassword(u, nueva);
+    },
+    /**
+     * Pide cambiar el email de ingreso. Firebase manda un mail con un link al email NUEVO y recién cuando se abre ese
+     * link cambia el email (hasta entonces se sigue ingresando con el de siempre).
+     */
+    async pedirCambioEmail(clave, nuevoEmail) {
+      const u = a.currentUser;
+      if (!u?.email) throw sinSesion();
+      await auth.reauthenticateWithCredential(u, auth.EmailAuthProvider.credential(u.email, clave));
+      await auth.verifyBeforeUpdateEmail(u, nuevoEmail);
+    },
+    /**
+     * Registra a la persona por su identificador (uid) en `usuarios`. Las reglas dejan entrar por email o por estar
+     * registrado: así, después de cambiar el email de ingreso, el acceso sigue. Devuelve true si quedó registrada
+     * (false/error si las reglas todavía no lo permiten).
+     */
+    async inscribirUsuario() {
+      const u = a.currentUser;
+      if (!u) return false;
+      const ref = fs.doc(db, "usuarios", u.uid);
+      if (!(await fs.getDoc(ref)).exists()) await fs.setDoc(ref, { email: u.email, creadoEn: new Date().toISOString() });
+      return true;
     },
 
     // Gastos de una sola vez
@@ -100,6 +134,19 @@ async function crearNube() {
     guardarCierre(cierre) {
       return fs.setDoc(fs.doc(db, "cierres", cierre.mes), limpio(cierre));
     },
+
+    // Disponibilidad: lo que hay en cada lugar (un solo documento compartido)
+    escucharDisponibilidad(cb, cbError) {
+      return fs.onSnapshot(refDisponibilidad, (snap) => cb(snap.exists() ? snap.data() : null), cbError);
+    },
+    /** Guarda uno o más montos ({ mp: 1000 }) sin pisar los que otra persona cargó en los demás lugares. */
+    guardarDisponibilidad(parcial) {
+      return fs.setDoc(
+        refDisponibilidad,
+        limpio({ ...parcial, actualizadoEn: new Date().toISOString(), por: a.currentUser?.email ?? "" }),
+        { merge: true },
+      );
+    },
   };
 }
 
@@ -142,26 +189,31 @@ function crearDemo() {
   const guardadoGastos = leer(CLAVE_DEMO);
   const guardadoRec = leer(CLAVE_DEMO_REC);
   const guardadoCierres = leer(CLAVE_DEMO_CIERRES);
+  const guardadoDisp = leer(CLAVE_DEMO_DISP);
   let gastos = guardadoGastos ? JSON.parse(guardadoGastos) : ejemplos();
   // Los ejemplos recurrentes solo aparecen la primera vez (si ya había gastos guardados, no se agregan).
   let series = guardadoRec ? JSON.parse(guardadoRec) : guardadoGastos ? [] : ejemplosRecurrentes();
   let cierres = guardadoCierres ? JSON.parse(guardadoCierres) : [];
+  let disponibilidad = guardadoDisp ? JSON.parse(guardadoDisp) : null;
 
   const oyentes = new Set();
   const oyentesRec = new Set();
   const oyentesCierres = new Set();
+  const oyentesDisp = new Set();
   const copia = (x) => JSON.parse(JSON.stringify(x));
   const cambiaron = () => {
     try {
       localStorage.setItem(CLAVE_DEMO, JSON.stringify(gastos));
       localStorage.setItem(CLAVE_DEMO_REC, JSON.stringify(series));
       localStorage.setItem(CLAVE_DEMO_CIERRES, JSON.stringify(cierres));
+      localStorage.setItem(CLAVE_DEMO_DISP, JSON.stringify(disponibilidad));
     } catch {
       // sin almacenamiento: los datos de la demo viven solo mientras la página está abierta
     }
     oyentes.forEach((cb) => cb(copia(gastos)));
     oyentesRec.forEach((cb) => cb(copia(series)));
     oyentesCierres.forEach((cb) => cb(copia(cierres.map((c) => ({ id: c.mes, ...c })))));
+    oyentesDisp.forEach((cb) => cb(copia(disponibilidad)));
   };
   const nuevoId = (prefijo) => `${prefijo}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
@@ -173,6 +225,10 @@ function crearDemo() {
     async ingresar() {},
     async salir() {},
     async restablecerClave() {},
+    // En la demo no hay cuentas: estas opciones no se muestran.
+    async cambiarClave() { throw Object.assign(new Error("La demo no tiene cuentas"), { code: "demo" }); },
+    async pedirCambioEmail() { throw Object.assign(new Error("La demo no tiene cuentas"), { code: "demo" }); },
+    async inscribirUsuario() { return false; },
 
     escucharGastos(cb) {
       oyentes.add(cb);
@@ -229,6 +285,16 @@ function crearDemo() {
         throw Object.assign(new Error("El mes ya estaba cerrado"), { code: "permission-denied" });
       }
       cierres = [...cierres, copia(cierre)];
+      cambiaron();
+    },
+
+    escucharDisponibilidad(cb) {
+      oyentesDisp.add(cb);
+      cb(copia(disponibilidad));
+      return () => oyentesDisp.delete(cb);
+    },
+    async guardarDisponibilidad(parcial) {
+      disponibilidad = { ...(disponibilidad ?? {}), ...copia(parcial), actualizadoEn: new Date().toISOString(), por: "demo" };
       cambiaron();
     },
   };

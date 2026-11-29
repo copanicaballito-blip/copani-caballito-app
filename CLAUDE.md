@@ -23,6 +23,12 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - Las tarjetas de los gastos que vencen HOY (y siguen sin pagar) se resaltan con un celeste claro; el resto queda en blanco.
 - Aviso de actualización: si hay una versión nueva publicada, quien tiene la app instalada ve un aviso al abrirla (o al volver a ella)
   con el botón "Actualizar ahora" (y "Más tarde").
+- Portada al abrir: el logo sobre el rojo de Copani y, al pie, el número de versión en letras blancas.
+- Configuración (engranaje): cambiar contraseña, cambiar email de ingreso, cerrar sesión y "Acerca de" (versión instalada,
+  fecha de release y si hay otra más nueva, con botón para actualizar).
+- Solapa "Disponibilidad y Pagos": total a pagar hoy (vencidos + lo que vence hoy), lo disponible en Mercado Pago, Mercado
+  Pago Futuro, Galicia y Efectivo (cargado por las personas), saldo o faltante, y un planificador para elegir qué gastos
+  se pagan y con qué lugar, y registrar los pagos.
 
 ## Decisiones
 - "Vencido" NO se elige: se calcula (no pagado + fecha de pago anterior a hoy). El dueño dijo "tres estados"
@@ -113,9 +119,12 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   hasta 10 min después de publicar, y una app instalada que queda en segundo plano (iPhone) puede no recargarse nunca. Por eso:
   (1) CADA VERSIÓN TIENE UN SELLO: código de 12 letras (sha256 del contenido de TODO `docs/` salvo `version.js`/`version.json`;
   los saltos de línea de Windows no lo cambian) guardado en `docs/version.js` (`VERSION`, lo que tiene cargada la app) y
-  `docs/version.json` (`{version, fecha (Argentina), archivos}`, lo que se consulta). Los genera `npm run actualizar-version`.
+  `docs/version.json` (`{version, numero, fecha (Argentina), archivos}`, lo que se consulta). Los genera `npm run actualizar-version`.
+  El NÚMERO que ve la gente ("1.1.0", en la portada, en Configuración y en el aviso) es el campo `version` de `package.json` y se sube
+  A MANO cuando se publica algo para el equipo (función nueva: 2.º número; arreglo: 3.º); la FECHA de release es el día (hora de
+  Argentina) en que cambió el sello o el número. `docs/version.js` exporta `VERSION` (sello), `NUMERO` y `FECHA`.
   REGLA DE TRABAJO: después de cambiar CUALQUIER archivo de `docs/`, correr `npm run actualizar-version` y commitear los dos archivos
-  de versión; `test/version.test.js` falla (y el CI) si el sello quedó viejo. (No se llamó al script `version` porque `npm version`
+  de versión (y, si se publica algo nuevo para el equipo, subir antes `version` en `package.json`); `test/version.test.js` falla (y el CI) si el sello quedó viejo. (No se llamó al script `version` porque `npm version`
   es un comando propio de npm.) (2) CONSULTA: al abrir (también en la pantalla de ingreso), al volver al primer plano
   (`visibilitychange`), al recuperar conexión (`online`) y cada 10 min, la app pide `version.json?t=<ahora>` con `cache: "no-store"`;
   si `version` ≠ `VERSION` muestra el aviso (fecha de la versión nueva incluida). Máx. una consulta por minuto. Sin conexión o con
@@ -132,6 +141,41 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   pruebas con interceptación de red desactivan la caché HTTP): probar en un celular real, ver Pendiente; (d) un cambio en una
   imagen SÍ cambia el sello (y avisa), pero las imágenes no se vuelven a bajar al actualizar.
   Alternativa descartada: service worker (más complejo, y el actual flujo sin SW evita el problema de apps "atrapadas" por un SW viejo).
+- Portada (`#portada` en `index.html`, sección "Portada" de `app.js`): logo (`logo-512.png`, mismo rojo #E62822 que el fondo, así no se nota
+  el borde) centrado y "Versión x.y.z" en blanco al pie. Sigue a la pantalla de arranque del sistema (Android/iOS la arman con el manifiesto
+  y NO admiten texto, por eso la portada es propia). Se ve al menos 1,5 s, se va sola cuando la app está lista o al tocarla, y el CSS la
+  oculta a los 6 s aunque el JS fallara. Blanco sobre ese rojo da contraste 4,5:1 (el mínimo AA): por eso el texto va en negrita y 1,05 rem.
+- Configuración (engranaje de la barra; `docs/vista-config.js`, sección "Configuración" de `app.js`, métodos de cuenta en `datos.js`).
+  "Salir" se movió ahí ("Cerrar sesión") para que entren los botones de la barra en 390 px. CAMBIAR CONTRASEÑA = `reauthenticateWithCredential`
+  (Firebase exige haber ingresado hace poco) + `updatePassword`, mínimo 6 caracteres. CAMBIAR EMAIL = `reauthenticateWithCredential` +
+  `verifyBeforeUpdateEmail`: Firebase manda un link al email NUEVO y el email cambia recién cuando se abre (`updateEmail` está en desuso y falla
+  con la protección de enumeración de emails). PROBLEMA QUE RESUELVE LA COLECCIÓN `usuarios`: las reglas autorizaban por EMAIL escrito a mano,
+  así que quien cambiara su email habría perdido el acceso. Ahora `permitido() = autorizado() (por email) || porUid()` y la app registra a cada
+  persona en `usuarios/{uid}` (`inscribirUsuario`) la primera vez que entra con un email autorizado; el acceso sigue aunque cambie el email.
+  Mientras esa colección no tenga permiso (reglas sin actualizar) el cambio de email NO se ofrece y se explica, para no dejar a nadie afuera.
+  QUITAR EL ACCESO a alguien = sacar su email de `autorizado()` Y borrar su documento en `usuarios` (o deshabilitarlo en Authentication).
+  En modo demo solo hay "Acerca de". "Acerca de" muestra versión instalada, fecha de release y si hay otra publicada (consulta al abrir el
+  cuadro; "Buscar actualizaciones" y "Actualizar ahora").
+- Solapas y "Disponibilidad y Pagos" (barra fija abajo: "Gastos" / "Disponibilidad y Pagos"; cuentas en `logica.js`, sección "Disponibilidad y
+  pagos"; HTML en `docs/vista-disponibilidad.js`; eventos en `app.js`; colección `disponibilidad`, un solo documento, `actual`).
+  TOTAL A PAGAR HOY = suma del SALDO (monto - pagos) de los gastos no pagados con fecha <= hoy (vencidos de cualquier mes + los que vencen hoy,
+  incluidos los meses de gastos recurrentes). DISPONIBLES: Mercado Pago, Mercado Pago Futuro, Galicia, Efectivo (enteros >= 0, compartidos por
+  todos; se guardan de a un campo con `setDoc(..., {merge:true})` para no pisar lo que otra persona cargó en otro lugar; muestran quién y cuándo y
+  avisan si son de otro día). SALDO o FALTANTE = total disponible - total a pagar.
+  PLANIFICADOR (la opción que armé yo: el dueño pidió "armá una opción vos"): lista de los gastos a pagar hoy, del más atrasado al más reciente. Se
+  tilda cada uno, con cuánto ("Pagar", puede ser una parte) y con qué lugar ("Con"). Al tildar, el lugar sugerido es el de su forma de pago
+  (Mercado Pago, Galicia, Efectivo; "Mercado Pago Futuro" no tiene forma de pago propia) si alcanza; si no, el primero que alcance. Se ve EN VIVO cuánto
+  queda en cada lugar (tabla, "Queda en…" por gasto y barra fija abajo; en rojo si un lugar se pasa). "Sugerir qué pagar" (`sugerirPlan`) va del más
+  atrasado al más reciente pagando cada gasto completo hasta donde alcance. "Registrar N pagos" abre una confirmación y agrega un pago de HOY por lo
+  elegido (`agregarPago`: si completa el saldo el gasto pasa a Pagado; si no, sigue pendiente por el resto) y, con "Descontar de lo disponible"
+  tildado (por defecto), baja SOLO los lugares usados. NO deja registrar si un lugar se pasa de lo disponible (`errorDelPlan`). El plan vive en el
+  navegador (localStorage `copani-plan-v1`, solo del día) y no se comparte; el lugar elegido NO se guarda en el gasto (el pago parcial no tiene
+  forma de pago propia).
+  DETALLES TÉCNICOS (dos errores reales que encontraron las pruebas): (1) mientras se escribe un monto solo se redibujan las partes "vivas"
+  (`partesVivas`: totales, tabla, barra, "queda en…") SIN reemplazar el campo; si el campo se reemplazara a cada tecla el navegador nunca dispararía
+  `change` y el monto no se guardaría. Se guarda al salir del campo (`change` y `focusout`, de forma idempotente con `escrito`). (2) Al confirmar, todo
+  (pagos, descuento) se calcula ANTES de registrar: cada pago redibuja la pantalla y el plan cambia sobre la marcha. Los avisos (toast) salen ARRIBA
+  para no tapar la barra de abajo. Si `disponibilidad` deniega (reglas sin actualizar): aviso rojo (`errorDisp`) y la solapa calcula en pantalla pero no guarda.
 - Ícono de la app = el logo de Copani Caballito (PNG cuadrado 1920x1920 de fondo rojo liso #E62822, original en
   `assets/logo-original.png`, que Pages NO publica). Se generaron con Pillow desde ese original: `docs/logo-180.png`
   (iPhone, `apple-touch-icon`), `logo-192.png` y `logo-512.png` (logo completo, `purpose: any`) y
@@ -163,11 +207,13 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - `docs/logica.js`: reglas puras (estados, saldos, pagos, totales, orden, formato, validación). Con tests.
 - `docs/datos.js`: acceso a datos (modo nube y modo demo, misma interfaz).
 - `docs/reporte.js` y `docs/xlsx.js`: el Excel mensual (diseño del reporte y escritor de archivos .xlsx).
-- `docs/actualizacion.js`: aviso de versión nueva (consultar, comparar, actualizar). `docs/version.js` y `docs/version.json`: el sello
-  de la versión, GENERADOS (no editar a mano). `scripts/version.js`: calcula el sello (`npm run actualizar-version`).
+- `docs/actualizacion.js`: aviso de versión nueva (consultar, comparar, actualizar). `docs/version.js` y `docs/version.json`: sello, número y
+  fecha de la versión, GENERADOS (no editar a mano). `scripts/version.js`: los calcula (`npm run actualizar-version`; el número sale de `package.json`).
+- `docs/vista-disponibilidad.js` y `docs/vista-config.js`: arman el HTML de la solapa "Disponibilidad y Pagos" y del cuadro de Configuración (`app.js`
+  los dibuja y atiende los toques). Sin DOM: se prueban en Node (`test/vistas.test.js`).
 - `docs/app.js`, `docs/index.html`, `docs/estilos.css`: pantallas.
 - `firebase/firestore.rules`: reglas (se publican a mano; con emails de ejemplo).
-- `test/logica.test.js`, `test/actualizacion.test.js`, `test/version.test.js` y otros: tests con el runner de Node (`npm test`, Node 22, sin dependencias).
+- `test/logica.test.js`, `test/disponibilidad.test.js`, `test/vistas.test.js`, `test/actualizacion.test.js`, `test/version.test.js` y otros: tests con el runner de Node (`npm test`, Node 22, sin dependencias).
 
 ## Comandos
 - Tests: `npm test`
@@ -183,6 +229,16 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   (no llega a Firebase ni a gstatic). El flujo se probó con un Firebase simulado (Playwright, rutas a gstatic).
 - GitHub Pages hoy publica desde la rama `chore/base-del-repo`, carpeta `/docs` (`main` no tiene la app todavía).
   Al fusionar a `main`, cambiar la fuente en Settings > Pages.
+- Reglas de Firestore de la versión 1.1 (hay que republicarlas a mano): agregan `permitido()`/`porUid()` y las colecciones `disponibilidad` y `usuarios`.
+  Se pega desde `function gastoValido(g) {` hasta el final (el bloque `autorizado()` con los emails reales NO se toca). Sin eso la app sigue andando
+  pero: aviso rojo en "Disponibilidad y Pagos" (no guarda lo disponible) y no se ofrece cambiar el email.
+- NOTIFICACIONES PUSH (pedidas el 29/11/2026; NO implementadas, falta decidir cómo se envían): "vencimientos del día", "se realizó un pago" y
+  "se saldó una cuenta", a todos los usuarios, activas por defecto y con interruptor en Configuración. Hace falta un SERVIDOR que las envíe: el plan Spark
+  no puede (Cloud Functions exige Blaze; FCM envía desde servidor). Opciones: (A) gratis con GitHub Actions + `web-push` (suscripciones guardadas en Firestore,
+  cuenta "robot", cola de eventos como la de los mails descartados, commit `4e375d6`): demora 5-15 min en los avisos de pago y exige fusionar a `main` y
+  cargar secrets (clave VAPID); (B) instantáneo con Cloud Functions + plan Blaze (tarjeta; el uso de este equipo entra en la capa gratuita). Cliente: service
+  worker SOLO para `push`/`notificationclick` (sin handler de `fetch`, así no interfiere con el aviso de actualización) y `pushManager.subscribe`. iPhone:
+  solo iOS/iPadOS 16.4+ y con la app instalada en la pantalla de inicio, y el permiso se pide con un toque (gesto del usuario); Android/Chrome sin esas condiciones.
 - Probar en un iPhone real (instalación desde Safari) y en un Android real. Incluye el aviso de actualización: publicar una versión
   nueva y comprobar que el aviso aparece y que "Actualizar ahora" deja la versión nueva (si no, ver la red de seguridad en Decisiones).
 - Opcional: restringir la API key de Firebase por dominio (referrer) en Google Cloud Console.

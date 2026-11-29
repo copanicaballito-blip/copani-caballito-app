@@ -482,6 +482,181 @@ export function resumenDeFilas(filas) {
   return r;
 }
 
+// ---- Disponibilidad y pagos ----------------------------------------------------------------
+// Solapa "Disponibilidad y Pagos": cuánto hay que pagar HOY, con cuánta plata se cuenta en cada lugar ("fuente") y
+// qué gastos se van a pagar con qué fuente. Un PLAN es { [idGasto]: { fuente, monto } }: lo que se piensa pagar hoy.
+
+export const FUENTES = ["mp", "mp_futuro", "galicia", "efectivo"];
+export const ETIQUETAS_FUENTE = {
+  mp: "Mercado Pago",
+  mp_futuro: "Mercado Pago Futuro",
+  galicia: "Galicia",
+  efectivo: "Efectivo",
+};
+
+export function etiquetaFuente(clave) {
+  return ETIQUETAS_FUENTE[clave] ?? "Sin definir";
+}
+
+// La forma de pago de un gasto sugiere de dónde sale la plata ("Mercado Pago Futuro" no tiene forma de pago propia).
+const FUENTE_DE_FORMA = {
+  manual_mp: "mp", debito_mp: "mp", manual_galicia: "galicia", debito_galicia: "galicia", efectivo: "efectivo",
+};
+
+/** Fuente que corresponde a la forma de pago de un gasto; "" si no tiene o no se puede saber. */
+export function fuenteDeFormaPago(formaPago) {
+  return FUENTE_DE_FORMA[formaPago] ?? "";
+}
+
+/** Los cuatro disponibles como enteros >= 0 (lo que falta o no es un número vale 0). */
+export function disponiblesDe(disp) {
+  const r = {};
+  for (const f of FUENTES) {
+    const v = disp?.[f];
+    r[f] = Number.isInteger(v) && v > 0 ? v : 0;
+  }
+  return r;
+}
+
+/** Suma de lo disponible en todas las fuentes. */
+export function totalDisponible(disp) {
+  const d = disponiblesDe(disp);
+  return FUENTES.reduce((suma, f) => suma + d[f], 0);
+}
+
+/** "15.000" -> 15000; vacío -> 0; algo que no es un número -> null. */
+export function parseDisponible(texto) {
+  const t = String(texto ?? "").trim();
+  return t === "" ? 0 : parseMonto(t);
+}
+
+/** Gastos que hay que pagar HOY: los vencidos y los que vencen hoy (sin pagar y con saldo). El más atrasado primero. */
+export function gastosAPagar(gastos, hoy) {
+  return gastos
+    .filter((g) => !estaPagado(g) && g.fechaPago <= hoy && saldoDe(g) > 0)
+    .sort((a, b) => (a.fechaPago < b.fechaPago ? -1 : a.fechaPago > b.fechaPago ? 1 : a.descripcion.localeCompare(b.descripcion, "es")));
+}
+
+/** Total a pagar: la suma de los saldos de los vencidos y de los que vencen hoy, con el detalle de cada grupo. */
+export function totalesAPagar(gastos, hoy) {
+  const r = { total: 0, cantidad: 0, vencidos: { cantidad: 0, saldo: 0 }, hoy: { cantidad: 0, saldo: 0 } };
+  for (const g of gastosAPagar(gastos, hoy)) {
+    const grupo = g.fechaPago < hoy ? r.vencidos : r.hoy;
+    grupo.cantidad += 1;
+    grupo.saldo += saldoDe(g);
+    r.total += saldoDe(g);
+    r.cantidad += 1;
+  }
+  return r;
+}
+
+/** Lo disponible menos el total a pagar: "saldo" si sobra, "faltante" si falta, "justo" si da exacto. */
+export function resultadoDisponibilidad(disp, totalAPagar) {
+  const disponible = totalDisponible(disp);
+  const diferencia = disponible - totalAPagar;
+  return { disponible, totalAPagar, diferencia, monto: Math.abs(diferencia), tipo: diferencia > 0 ? "saldo" : diferencia < 0 ? "faltante" : "justo" };
+}
+
+/** Cuánto se asigna a cada fuente con lo elegido en el plan y cuánto queda; `faltan` son las fuentes que se pasan. */
+export function resumenPlan(plan, disp) {
+  const d = disponiblesDe(disp);
+  const porFuente = {};
+  for (const f of FUENTES) porFuente[f] = { disponible: d[f], asignado: 0, queda: d[f] };
+  let seleccionado = 0;
+  let cantidad = 0;
+  for (const item of Object.values(plan ?? {})) {
+    if (!Number.isInteger(item?.monto) || item.monto <= 0) continue;
+    seleccionado += item.monto;
+    cantidad += 1;
+    if (porFuente[item.fuente]) porFuente[item.fuente].asignado += item.monto;
+  }
+  for (const f of FUENTES) porFuente[f].queda = porFuente[f].disponible - porFuente[f].asignado;
+  const disponible = FUENTES.reduce((suma, f) => suma + d[f], 0);
+  return { porFuente, seleccionado, cantidad, disponible, queda: disponible - seleccionado, faltan: FUENTES.filter((f) => porFuente[f].queda < 0) };
+}
+
+/**
+ * Con qué fuente conviene pagar un gasto al tildarlo: la que corresponde a su forma de pago si alcanza; si no, la
+ * primera que alcance (con lo ya elegido en el plan); si ninguna alcanza, la propia o la que más tenga (se verá el faltante).
+ */
+export function fuentePorDefecto(gasto, disp, plan = {}) {
+  const resto = resumenPlan(plan, disp).porFuente;
+  const necesario = saldoDe(gasto);
+  const propia = fuenteDeFormaPago(gasto.formaPago);
+  const candidatas = [...new Set([propia, ...FUENTES].filter(Boolean))];
+  const alcanza = candidatas.find((f) => resto[f].queda >= necesario);
+  if (alcanza) return alcanza;
+  if (propia) return propia;
+  return FUENTES.reduce((mejor, f) => (resto[f].queda > resto[mejor].queda ? f : mejor), FUENTES[0]);
+}
+
+/**
+ * Sugerencia: va del gasto más atrasado al más reciente y paga cada uno completo con la fuente que le corresponde
+ * (o con otra que alcance) mientras haya plata; los que no entran en ninguna fuente quedan afuera.
+ * `pendientes` es lo que devuelve gastosAPagar (ya ordenado).
+ */
+export function sugerirPlan(pendientes, disp) {
+  const plan = {};
+  for (const g of pendientes) {
+    const necesario = saldoDe(g);
+    const resto = resumenPlan(plan, disp).porFuente;
+    const candidatas = [...new Set([fuenteDeFormaPago(g.formaPago), ...FUENTES].filter(Boolean))];
+    const fuente = candidatas.find((f) => resto[f].queda >= necesario);
+    if (fuente) plan[g.id] = { fuente, monto: necesario };
+  }
+  return plan;
+}
+
+/** Saca del plan lo que ya no corresponde (gasto pagado o borrado) y ajusta los montos que superan el saldo actual. */
+export function limpiarPlan(plan, pendientes) {
+  const r = {};
+  for (const g of pendientes) {
+    const item = plan?.[g.id];
+    if (!item || !FUENTES.includes(item.fuente)) continue;
+    const saldo = saldoDe(g);
+    const monto = Math.min(Number.isInteger(item.monto) ? item.monto : saldo, saldo);
+    if (monto > 0) r[g.id] = { fuente: item.fuente, monto };
+  }
+  return r;
+}
+
+/** Mensaje de error en español si el plan no se puede registrar, o null. No deja pasarse de lo disponible en una fuente. */
+export function errorDelPlan(plan, pendientes, disp) {
+  const ids = Object.keys(plan ?? {});
+  if (!ids.length) return "Elegí al menos un gasto para pagar.";
+  const porId = new Map(pendientes.map((g) => [g.id, g]));
+  for (const id of ids) {
+    const g = porId.get(id);
+    const item = plan[id];
+    if (!g) return "Alguno de los gastos elegidos ya no está pendiente (puede que lo haya pagado otra persona). Revisá la lista.";
+    if (!FUENTES.includes(item.fuente)) return `Elegí con qué se paga “${g.descripcion}”.`;
+    if (!Number.isInteger(item.monto) || item.monto <= 0) return `Escribí cuánto se paga de “${g.descripcion}”.`;
+    if (item.monto > saldoDe(g)) return `Lo que se paga de “${g.descripcion}” supera su saldo (${formatoPesos(saldoDe(g))}).`;
+  }
+  const { porFuente, faltan } = resumenPlan(plan, disp);
+  if (faltan.length) {
+    const f = faltan[0];
+    return `En ${etiquetaFuente(f)} faltan ${formatoPesos(-porFuente[f].queda)}: elegí otra forma de pago, bajá el monto o actualizá lo disponible.`;
+  }
+  return null;
+}
+
+/** Los pagos que genera el plan: cada gasto con el pago de hoy ya agregado (si se completa, pasa a "Pagado"). */
+export function pagosDelPlan(plan, pendientes, hoy) {
+  const porId = new Map(pendientes.map((g) => [g.id, g]));
+  return Object.entries(plan ?? {})
+    .filter(([id]) => porId.has(id))
+    .map(([id, { fuente, monto }]) => ({ gasto: porId.get(id), fuente, monto, despues: agregarPago(porId.get(id), { fecha: hoy, monto }) }));
+}
+
+/** Lo disponible después de pagar el plan (cada fuente baja lo que se pagó con ella). */
+export function disponibleDespuesDePagar(disp, plan) {
+  const { porFuente } = resumenPlan(plan, disp);
+  const r = {};
+  for (const f of FUENTES) r[f] = Math.max(0, porFuente[f].queda);
+  return r;
+}
+
 // ---- Formato y validación ------------------------------------------------------------------
 
 /** 1234567 -> "$ 1.234.567" */

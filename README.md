@@ -64,6 +64,24 @@ resultados ahí, ofrece buscar en todos los meses.
 - **iPhone:** abrir el link en **Safari** → botón Compartir → **Agregar a pantalla de inicio**.
 - **Android:** abrir el link en Chrome → menú ⋮ → **Instalar app** (o *Agregar a pantalla de inicio*).
 
+## Disponibilidad y Pagos
+
+Segunda solapa (abajo): sirve para decidir qué pagar hoy sabiendo con cuánta plata contás.
+
+1. **Total a pagar hoy:** la suma de lo que falta pagar de los gastos **vencidos** y de los que **vencen hoy**.
+2. **Disponible:** cargás cuánto hay en **Mercado Pago, Mercado Pago Futuro, Galicia y Efectivo**. Lo ven todos los usuarios. Abajo se suma solo el **total disponible** y se calcula el **saldo** (si sobra) o el **faltante** (si no alcanza).
+3. **¿Qué pagás hoy?** Tildás los gastos que vas a pagar, elegís **cuánto** (puede ser una parte) y **con qué** (de qué lugar sale). Ves al instante cuánto te queda en cada lugar; si uno se pasa, se marca en rojo y no deja registrar. **Sugerir qué pagar** arma una propuesta: paga primero lo más atrasado, con la forma de pago de cada gasto, hasta donde alcance.
+4. **Registrar pagos:** pide confirmación, anota cada pago con la fecha de hoy (un gasto que se paga completo pasa a *Pagado*) y, si lo dejás tildado, **descuenta lo pagado de lo disponible**.
+
+## Configuración (engranaje)
+
+- **Cambiar contraseña:** pide la actual y la nueva dos veces.
+- **Cambiar email de ingreso:** pide tu contraseña y el email nuevo; te llega un mail con un link para confirmar. Hasta abrirlo seguís ingresando con el email de siempre.
+- **Acerca de la app:** versión instalada, fecha de release y si hay una más nueva (con botón **Actualizar ahora**).
+- **Cerrar sesión.**
+
+Al abrir la app se ve una portada con el logo y, al pie, el número de versión.
+
 ## Actualizaciones de la app
 
 Cuando se publica una versión nueva, quienes tienen la app instalada ven un aviso azul arriba al abrirla (o al volver a ella):
@@ -88,5 +106,6 @@ El link de la app queda en `https://copanicaballito-blip.github.io/copani-caball
 
 ## Para quien desarrolla
 
-Detalles técnicos en [CLAUDE.md](CLAUDE.md). Tests de las reglas: `npm test`. Después de cambiar algo en `docs/`, correr
-`npm run actualizar-version` (genera el sello que usa el aviso de actualización; si se olvida, `npm test` falla).
+Detalles técnicos en [CLAUDE.md](CLAUDE.md). Tests: `npm test`. Después de cambiar algo en `docs/`, correr
+`npm run actualizar-version` (genera el sello que usa el aviso de actualización; si se olvida, `npm test` falla). Al publicar algo
+nuevo para el equipo, subir antes el campo `version` de `package.json` (es el número que se ve en la portada y en Configuración).

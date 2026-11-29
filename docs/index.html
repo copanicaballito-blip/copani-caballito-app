@@ -14,6 +14,13 @@
   <link rel="stylesheet" href="estilos.css">
 </head>
 <body>
+  <!-- Portada: logo sobre el rojo de Copani y la versión al pie. app.js la saca cuando la app está lista (o tocándola);
+       si algo fallara, el CSS la oculta sola a los pocos segundos. -->
+  <div id="portada" class="portada" aria-hidden="true">
+    <img class="portada-logo" src="logo-512.png" alt="" width="240" height="240">
+    <p class="portada-version">Versión <span id="portada-version"></span></p>
+  </div>
+
   <header class="barra">
     <h1>Copani Caballito <small>Gastos</small></h1>
     <div class="barra-botones">
@@ -23,7 +30,9 @@
       <button id="btn-reportes" class="icono" aria-label="Reportes mensuales (Excel)" hidden>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9.5h17M3.5 15h17M10 9.5v11"/></svg>
       </button>
-      <button id="btn-salir" class="texto" hidden>Salir</button>
+      <button id="btn-config" class="icono" aria-label="Configuración" hidden>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z"/></svg>
+      </button>
     </div>
   </header>
 
@@ -50,12 +59,34 @@
 
   <main id="contenido"></main>
 
+  <!-- Solapas: Gastos / Disponibilidad y Pagos (abajo, al alcance del pulgar) -->
+  <nav id="pestanas" class="pestanas" role="tablist" aria-label="Secciones" hidden>
+    <button type="button" role="tab" id="tab-gastos" data-pestana="gastos" aria-selected="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+      <span>Gastos</span>
+    </button>
+    <button type="button" role="tab" id="tab-disponibilidad" data-pestana="disponibilidad" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M16.5 14.5h.01"/></svg>
+      <span>Disponibilidad y Pagos</span>
+    </button>
+  </nav>
+
   <button id="btn-nuevo" class="fab" hidden>+ Nuevo gasto</button>
   <div id="toast" class="toast" role="status" hidden></div>
 
   <!-- Detalle de un gasto: cambiar estado y registrar pagos parciales -->
   <dialog id="dlg-detalle">
     <div id="detalle-cuerpo" class="dlg-cuerpo"></div>
+  </dialog>
+
+  <!-- Configuración: cuenta (contraseña, email, salir) y "Acerca de" (versión) -->
+  <dialog id="dlg-config">
+    <div id="config-cuerpo" class="dlg-cuerpo"></div>
+  </dialog>
+
+  <!-- Confirmar el registro de los pagos elegidos en Disponibilidad y Pagos -->
+  <dialog id="dlg-pagos">
+    <div id="pagos-cuerpo" class="dlg-cuerpo"></div>
   </dialog>
 
   <!-- Reportes mensuales (Excel) -->

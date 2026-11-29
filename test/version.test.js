@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { actualizarVersion, archivosParaRefrescar, calcularVersion, fechaDeHoy, listarArchivos } from "../scripts/version.js";
-import { VERSION } from "../docs/version.js";
+import { actualizarVersion, archivosParaRefrescar, calcularVersion, fechaDeHoy, listarArchivos, numeroDeVersion } from "../scripts/version.js";
+import { FECHA, NUMERO, VERSION } from "../docs/version.js";
 
 const docs = new URL("../docs/", import.meta.url).pathname;
 const MENSAJE = "Cambiaste algo en docs/ sin actualizar la versión de la app. Corré `npm run actualizar-version` y subí también docs/version.js y docs/version.json (así a los celulares les aparece el aviso de actualización).";
@@ -24,6 +24,9 @@ test("la versión guardada corresponde al contenido actual de docs/ (si falla: n
   assert.equal(VERSION, calcularVersion(docs), MENSAJE);
   const publicada = JSON.parse(readFileSync(join(docs, "version.json"), "utf8"));
   assert.equal(publicada.version, VERSION, "version.json y version.js dicen lo mismo");
+  assert.equal(publicada.numero, NUMERO);
+  assert.equal(publicada.fecha, FECHA);
+  assert.equal(NUMERO, numeroDeVersion(), "el número es el de package.json: si lo subiste, corré `npm run actualizar-version`");
   assert.deepEqual(publicada.archivos, archivosParaRefrescar(docs), MENSAJE);
   assert.match(publicada.fecha, /^\d{4}-\d{2}-\d{2}$/);
   assert.match(VERSION, /^[0-9a-f]{12}$/);
@@ -77,18 +80,34 @@ test("los archivos ocultos no cuentan", () => {
 test("actualizarVersion escribe version.js y version.json, y no cambia nada si ya estaba al día", () => {
   conCopia((c) => {
     writeFileSync(join(c, "app.js"), `${readFileSync(join(c, "app.js"), "utf8")}\n// cambio`);
-    const a = actualizarVersion(c, { ahora: new Date("2026-12-02T15:00:00Z") });
+    const a = actualizarVersion(c, { ahora: new Date("2026-12-02T15:00:00Z"), numero: "1.2.0" });
     assert.equal(a.cambio, true);
     assert.equal(a.version, calcularVersion(c));
     const json = JSON.parse(readFileSync(join(c, "version.json"), "utf8"));
-    assert.deepEqual(json, { version: a.version, fecha: "2026-12-02", archivos: archivosParaRefrescar(c) });
-    assert.match(readFileSync(join(c, "version.js"), "utf8"), new RegExp(`export const VERSION = "${a.version}";`));
+    assert.deepEqual(json, { version: a.version, numero: "1.2.0", fecha: "2026-12-02", archivos: archivosParaRefrescar(c) });
+    const js = readFileSync(join(c, "version.js"), "utf8");
+    assert.match(js, new RegExp(`export const VERSION = "${a.version}";`));
+    assert.match(js, /export const NUMERO = "1\.2\.0";/);
+    assert.match(js, /export const FECHA = "2026-12-02";/);
     const antes = [readFileSync(join(c, "version.js"), "utf8"), readFileSync(join(c, "version.json"), "utf8")];
 
     // Otro día, pero sin cambios en docs/: nada se reescribe (ni siquiera la fecha)
-    const b = actualizarVersion(c, { ahora: new Date("2026-12-09T15:00:00Z") });
-    assert.deepEqual(b, { version: a.version, cambio: false });
+    const b = actualizarVersion(c, { ahora: new Date("2026-12-09T15:00:00Z"), numero: "1.2.0" });
+    assert.deepEqual(b, { version: a.version, numero: "1.2.0", cambio: false });
     assert.deepEqual([readFileSync(join(c, "version.js"), "utf8"), readFileSync(join(c, "version.json"), "utf8")], antes);
+
+    // Si solo se sube el número (docs/ igual), la versión se vuelve a escribir con la fecha de ese día
+    const n = actualizarVersion(c, { ahora: new Date("2026-12-10T15:00:00Z"), numero: "1.3.0" });
+    assert.deepEqual(n, { version: a.version, numero: "1.3.0", cambio: true });
+    assert.equal(JSON.parse(readFileSync(join(c, "version.json"), "utf8")).fecha, "2026-12-10");
+  });
+});
+
+test("el número de versión tiene que ser x.y.z", () => {
+  conCopia((c) => {
+    for (const malo of ["1.2", "v1.2.0", "1.2.0-beta", "", "uno"]) {
+      assert.throws(() => actualizarVersion(c, { numero: malo }), /tiene que ser como 1\.2\.0/, `"${malo}"`);
+    }
   });
 });
 

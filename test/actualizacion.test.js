@@ -21,10 +21,10 @@ test("consultarVersion: pide version.json saltando la caché y devuelve lo publi
   const pedidos = [];
   const fetchFn = async (url, opciones) => {
     pedidos.push({ url, opciones });
-    return respuesta({ version: "abc123def456", fecha: "2026-12-01", archivos: ["app.js", "index.html"] });
+    return respuesta({ version: "abc123def456", numero: "1.2.0", fecha: "2026-12-01", archivos: ["app.js", "index.html"] });
   };
   const r = await consultarVersion({ fetchFn, base: `${BASE}index.html`, ahora: () => 1234 });
-  assert.deepEqual(r, { version: "abc123def456", fecha: "2026-12-01", archivos: ["app.js", "index.html"] });
+  assert.deepEqual(r, { version: "abc123def456", numero: "1.2.0", fecha: "2026-12-01", archivos: ["app.js", "index.html"] });
   assert.equal(pedidos.length, 1);
   assert.equal(pedidos[0].url, `${BASE}version.json?t=1234`, "relativo a la carpeta de la app, con un número distinto cada vez");
   assert.deepEqual(pedidos[0].opciones, { cache: "no-store" });
@@ -42,8 +42,8 @@ test("consultarVersion: ante cualquier problema devuelve null y no rompe", async
 });
 
 test("consultarVersion: los datos opcionales mal formados se descartan sin invalidar la versión", async () => {
-  const r = await consultarVersion({ fetchFn: async () => respuesta({ version: "abc123", fecha: "ayer", archivos: "app.js" }), base: BASE });
-  assert.deepEqual(r, { version: "abc123", fecha: "", archivos: [] });
+  const r = await consultarVersion({ fetchFn: async () => respuesta({ version: "abc123", numero: "uno", fecha: "ayer", archivos: "app.js" }), base: BASE });
+  assert.deepEqual(r, { version: "abc123", numero: "", fecha: "", archivos: [] });
   const s = await consultarVersion({ fetchFn: async () => respuesta({ version: "abc123", archivos: ["app.js", 7, null, "logica.js"] }), base: BASE });
   assert.deepEqual(s.archivos, ["app.js", "logica.js"]);
 });

@@ -14,6 +14,7 @@
 export const INTERVALO_MS = 10 * 60 * 1000;
 
 const VERSION_VALIDA = /^[0-9a-z]{6,64}$/i;
+const NUMERO_VALIDO = /^\d+\.\d+\.\d+$/;
 
 /** ¿La versión publicada es distinta de la que tiene cargada la app? */
 export function hayVersionNueva(actual, remota) {
@@ -21,7 +22,7 @@ export function hayVersionNueva(actual, remota) {
 }
 
 /**
- * Lee version.json del servidor sin usar la caché. Devuelve { version, fecha, archivos } o null si no se pudo
+ * Lee version.json del servidor sin usar la caché. Devuelve { version, numero, fecha, archivos } o null si no se pudo
  * (sin conexión, respuesta rara, etc.).
  */
 export async function consultarVersion({ fetchFn = fetch, base = globalThis.location?.href, ahora = Date.now } = {}) {
@@ -33,7 +34,8 @@ export async function consultarVersion({ fetchFn = fetch, base = globalThis.loca
     const datos = await respuesta.json();
     if (typeof datos?.version !== "string" || !VERSION_VALIDA.test(datos.version)) return null;
     return {
-      version: datos.version,
+      version: datos.version, // sello: lo que se compara
+      numero: typeof datos.numero === "string" && NUMERO_VALIDO.test(datos.numero) ? datos.numero : "", // el que se ve ("1.1.0")
       fecha: typeof datos.fecha === "string" && /^\d{4}-\d{2}-\d{2}$/.test(datos.fecha) ? datos.fecha : "",
       archivos: Array.isArray(datos.archivos) ? datos.archivos.filter((a) => typeof a === "string") : [],
     };

@@ -19,7 +19,7 @@ body {
   font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   background: var(--fondo);
   color: var(--texto);
-  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  padding-bottom: calc(150px + env(safe-area-inset-bottom)); /* lugar para la barra de solapas y el botón + */
 }
 [hidden] { display: none !important; }
 button, input { font: inherit; color: inherit; }
@@ -140,7 +140,7 @@ p.nota.resultados { margin: 0 0 8px; }
 
 /* Botón flotante */
 .fab {
-  position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 6;
+  position: fixed; right: 16px; bottom: calc(72px + env(safe-area-inset-bottom)); z-index: 6;
   background: var(--marron); color: #fff; border: 0; border-radius: 999px;
   padding: 14px 20px; min-height: 52px; font-weight: 700; box-shadow: 0 4px 14px rgba(0,0,0,.3);
 }
@@ -206,6 +206,109 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .pago-form button { grid-column: 1 / -1; }
 
 .toast {
-  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 20;
+  /* Arriba, debajo de la barra: abajo están la barra de solapas, el botón + y la barra de lo elegido para pagar. */
+  position: fixed; left: 50%; transform: translateX(-50%); top: calc(76px + env(safe-area-inset-top)); z-index: 20;
   background: #2b2321; color: #fff; padding: 10px 16px; border-radius: 10px; max-width: calc(100% - 32px); font-size: .9rem;
 }
+
+/* ---- Portada: logo sobre el rojo de Copani y la versión al pie --------------------------------- */
+.portada {
+  position: fixed; inset: 0; z-index: 100; background: #e62822; color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  transition: opacity .35s ease, visibility .35s ease;
+  animation: portada-fuera .35s ease 6s forwards; /* red de seguridad: si el JS no la saca, se va sola */
+}
+.portada.oculta { opacity: 0; visibility: hidden; pointer-events: none; }
+.portada-logo { display: block; width: min(240px, 60vw); height: auto; }
+.portada-version {
+  position: absolute; left: 0; right: 0; bottom: calc(28px + env(safe-area-inset-bottom)); margin: 0;
+  text-align: center; font-size: 1.05rem; font-weight: 700; letter-spacing: .03em; color: #fff;
+}
+@keyframes portada-fuera { to { opacity: 0; visibility: hidden; pointer-events: none; } }
+@media (prefers-reduced-motion: reduce) { .portada { transition: none; animation-duration: .01s; } }
+
+/* ---- Solapas (abajo) ---------------------------------------------------------------------------- */
+.pestanas {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 7; display: flex;
+  background: var(--blanco); border-top: 1px solid var(--borde); padding-bottom: env(safe-area-inset-bottom);
+}
+.pestanas button {
+  flex: 1; min-height: 56px; border: 0; border-radius: 0; background: none; padding: 6px 8px; min-width: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-size: .78rem; font-weight: 600; color: var(--suave); line-height: 1.15; text-align: center;
+}
+.pestanas button[aria-selected="true"] { color: var(--marron); box-shadow: inset 0 3px 0 var(--marron); }
+
+/* ---- Configuración ------------------------------------------------------------------------------ */
+.cfg h3 { margin: 20px 0 6px; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--suave); }
+.cfg-fila { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--fondo); }
+.cfg-fila span { color: var(--suave); }
+.cfg-fila strong { text-align: right; overflow-wrap: anywhere; }
+.cfg details { background: var(--fondo); border-radius: 12px; padding: 0 12px; margin: 8px 0; }
+.cfg summary { min-height: 46px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+.cfg details[open] summary { margin-bottom: 4px; }
+.cfg details form { padding-bottom: 12px; }
+.cfg .ok { color: #1b5e20; font-size: .9rem; margin: 4px 0 8px; }
+.cfg .estado-version { border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-weight: 600; }
+.cfg .estado-version.al-dia { background: #e7f4e8; color: #1b5e20; }
+.cfg .estado-version.nueva { background: #e3f2fd; color: #0d3c61; }
+.cfg .estado-version.sin-datos { background: var(--fondo); color: var(--suave); }
+.cfg .acciones { justify-content: stretch; }
+.cfg .acciones button { flex: 1; }
+
+/* ---- Disponibilidad y Pagos -------------------------------------------------------------------- */
+.disp h2 { margin: 0 0 6px; font-size: 1.05rem; }
+.disp-total { background: var(--marron); color: #fff; border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; }
+.disp-total span { display: block; font-size: .85rem; opacity: .9; }
+.disp-total strong { display: block; font-size: 1.9rem; line-height: 1.15; overflow-wrap: anywhere; }
+.disp-total .detalle { margin: 6px 0 0; font-size: .85rem; opacity: .92; }
+.disp-fondos { margin-bottom: 14px; }
+.disp-fondos label { margin-bottom: 10px; }
+.disp-fondos .campo { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.disp-fondos .campo b { font-size: 1.1rem; color: var(--suave); }
+.disp-fondos .campo input { margin-top: 0; text-align: right; font-size: 1.1rem; font-weight: 600; }
+.disp-suma, .disp-resultado { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-radius: 12px; padding: 10px 12px; margin-top: 8px; }
+.disp-suma { background: var(--fondo); }
+.disp-suma strong, .disp-resultado strong { font-size: 1.25rem; white-space: nowrap; }
+.disp-resultado.saldo { background: #e7f4e8; color: #1b5e20; }
+.disp-resultado.faltante { background: #fde8e8; color: #7a1212; }
+.disp-resultado.justo { background: var(--fondo); }
+.disp-resultado span { font-weight: 700; }
+.disp .vieja { color: #8a5a00; font-weight: 600; }
+
+.plan { margin-bottom: 12px; }
+.plan-acciones { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 10px; }
+.plan-acciones button { flex: 1 1 auto; }
+.plan-fuentes { width: 100%; border-collapse: collapse; font-size: .85rem; margin: 6px 0 12px; background: var(--blanco); border-radius: 10px; overflow: hidden; }
+.plan-fuentes th, .plan-fuentes td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--fondo); white-space: nowrap; }
+.plan-fuentes th:first-child, .plan-fuentes td:first-child { text-align: left; white-space: normal; }
+.plan-fuentes th { background: var(--fondo); font-weight: 600; color: var(--suave); }
+.plan-fuentes .rojo { color: var(--vencido); font-weight: 700; }
+.plan-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.plan-item { background: var(--blanco); border: 1px solid var(--borde); border-left-width: 8px; border-radius: 12px; padding: 4px 12px 10px; }
+.plan-item.vencido { border-left-color: var(--vencido); }
+.plan-item.hoy { border-left-color: #1a73e8; background: #f4f8ff; }
+.plan-item.elegido { box-shadow: 0 0 0 2px var(--marron); }
+.plan-check { display: flex; align-items: center; gap: 12px; min-height: 48px; margin: 0; color: var(--texto); font-size: 1rem; }
+.plan-check input { width: 26px; height: 26px; flex: 0 0 auto; accent-color: var(--marron); }
+.plan-check .desc { flex: 1; min-width: 0; }
+.plan-detalle { font-size: .85rem; color: var(--suave); margin: 0 0 0 38px; }
+.plan-detalle .vencido { color: var(--vencido); font-weight: 700; }
+.plan-controles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 0 38px; }
+.plan-controles label { margin: 0; }
+.plan-queda { grid-column: 1 / -1; margin: 0; font-size: .85rem; color: var(--suave); }
+.plan-queda.rojo { color: var(--vencido); font-weight: 700; }
+/* El contenedor de la barra no cuenta como caja: así la barra "pegajosa" recorre toda la solapa. */
+[data-vivo="barra"] { display: contents; }
+.plan-barra {
+  position: sticky; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 5; margin-top: 12px;
+  background: var(--blanco); border: 2px solid var(--marron); border-radius: 14px; padding: 10px 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .18);
+}
+.plan-barra .totales { font-size: .85rem; color: var(--suave); }
+.plan-barra .totales strong { display: block; color: var(--texto); font-size: 1.05rem; }
+.plan-barra .totales .rojo { color: var(--vencido); font-weight: 700; }
+.pagos-resumen { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 6px; }
+.pagos-resumen li { display: flex; justify-content: space-between; gap: 10px; background: var(--fondo); border-radius: 10px; padding: 8px 10px; font-size: .92rem; }
+.pagos-resumen small { display: block; color: var(--suave); }

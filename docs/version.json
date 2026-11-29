@@ -1,5 +1,6 @@
 {
-  "version": "50d8b4cadfb9",
+  "version": "1ab904f1a044",
+  "numero": "1.1.0",
   "fecha": "2026-11-29",
   "archivos": [
     "actualizacion.js",
@@ -12,6 +13,8 @@
     "manifest.webmanifest",
     "reporte.js",
     "version.js",
+    "vista-config.js",
+    "vista-disponibilidad.js",
     "xlsx.js"
   ]
 }

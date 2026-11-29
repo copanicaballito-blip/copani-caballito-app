@@ -28,6 +28,19 @@ service cloud.firestore {
         && g.pagos is list && g.pagos.size() <= 200;
     }
 
+    // Quien cambia su email de ingreso (Configuración → Cambiar email) dejaría de figurar arriba y perdería el acceso.
+    // Por eso la app registra a cada persona por su identificador en `usuarios` la primera vez que entra con su email
+    // autorizado; desde entonces el acceso sigue aunque cambie el email. Para quitarle el acceso a alguien hay que
+    // sacar su email de arriba Y borrar su documento en `usuarios` (o deshabilitar su usuario en Authentication).
+    function porUid() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid));
+    }
+
+    function permitido() {
+      return autorizado() || porUid();
+    }
+
     function mesValido(m) {
       return m is string && m.matches("^[0-9]{4}-[0-9]{2}$");
     }
@@ -51,19 +64,49 @@ service cloud.firestore {
         && c.filas is list && c.filas.size() <= 1500;
     }
 
+    // Disponibilidad (solapa "Disponibilidad y Pagos"): un solo documento, "actual", con lo que hay en cada lugar.
+    // Los campos son opcionales (la app guarda de a uno) pero, si están, son enteros >= 0.
+    function disponibilidadValida(d) {
+      return d.keys().hasOnly(["mp", "mp_futuro", "galicia", "efectivo", "actualizadoEn", "por"])
+        && d.get("mp", 0) is int && d.get("mp", 0) >= 0
+        && d.get("mp_futuro", 0) is int && d.get("mp_futuro", 0) >= 0
+        && d.get("galicia", 0) is int && d.get("galicia", 0) >= 0
+        && d.get("efectivo", 0) is int && d.get("efectivo", 0) >= 0
+        && d.get("actualizadoEn", "") is string && d.get("actualizadoEn", "").size() <= 40
+        && d.get("por", "") is string && d.get("por", "").size() <= 120;
+    }
+
     match /gastos/{id} {
-      allow read, delete: if autorizado();
-      allow create, update: if autorizado() && gastoValido(request.resource.data);
+      allow read, delete: if permitido();
+      allow create, update: if permitido() && gastoValido(request.resource.data);
     }
 
     match /recurrentes/{id} {
-      allow read, delete: if autorizado();
-      allow create, update: if autorizado() && recurrenteValido(request.resource.data);
+      allow read, delete: if permitido();
+      allow create, update: if permitido() && recurrenteValido(request.resource.data);
     }
 
     match /cierres/{mes} {
-      allow read: if autorizado();
-      allow create: if autorizado() && cierreValido(request.resource.data, mes);
+      allow read: if permitido();
+      allow create: if permitido() && cierreValido(request.resource.data, mes);
+      allow update, delete: if false;
+    }
+
+    // Lo disponible en cada lugar: lo leen y lo cargan todas las personas autorizadas.
+    match /disponibilidad/{id} {
+      allow read: if permitido();
+      allow create, update: if permitido() && id == "actual" && disponibilidadValida(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Una persona se registra a sí misma (su identificador) la primera vez que entra con un email autorizado.
+    // Después no se modifica ni se borra desde la app.
+    match /usuarios/{uid} {
+      allow read: if permitido();
+      allow create: if request.auth != null && request.auth.uid == uid && autorizado()
+        && request.resource.data.keys().hasOnly(["email", "creadoEn"])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.creadoEn is string && request.resource.data.creadoEn.size() <= 40;
       allow update, delete: if false;
     }
   }
