@@ -213,7 +213,9 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   los eventos que se generan sin dispositivos suscriptos se descartan (no se acumulan para el que se suscriba después); (e) la notificación
   llega también a quien hizo el pago ("a todos los usuarios"); (f) el registro de Actions es público: el programa no escribe nombres,
   montos, emails ni direcciones, solo cantidades (hay un test que lo verifica); (g) probado con servidores simulados y el service worker
-  real en Chromium (`ServiceWorker.deliverPushMessage`), NO con Google/Apple/Mozilla reales ni en un iPhone real.
+  real en Chromium (`ServiceWorker.deliverPushMessage`); el 29/11/2026 el dueño confirmó que la notificación de PRUEBA lanzada desde GitHub
+  (Run workflow) llegó a su celular real: queda por observar un aviso real de pago, el de vencimientos de las 8:05 y los demás celulares
+  (sobre todo iPhone).
   Si `eventos`, `suscripciones` o `config` deniegan (reglas sin actualizar) NO es fatal: aviso rojo ("los avisos de pagos y vencimientos"), el
   pago igual se guarda, y al activar se explica qué falta.
 - Ícono de la app = el logo de Copani Caballito (PNG cuadrado 1920x1920 de fondo rojo liso #E62822, original en
@@ -288,7 +290,8 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   `autorizado()` de las reglas; (3) cargar los secrets `ROBOT_EMAIL` y `ROBOT_CLAVE` en GitHub; (4) fusión a `main` HECHA el 29/11/2026 (los horarios solo
   corren desde la rama por defecto); falta que el dueño cambie la fuente de Pages a `main`/`docs`; (5) en cada
   celular, tocar "Activar" (iPhone: instalar la app, iOS 16.4+); (6) probar con Actions → "Notificaciones push" → Run workflow (tipo `eventos`,
-  prueba tildada). Nada de esto se probó con Google/Apple/Mozilla, Firebase ni GitHub reales desde el entorno web de Claude.
+  prueba tildada). HECHO por el dueño el 29/11/2026: los 6 pasos, y la notificación de prueba llegó a su celular. Falta observar los avisos reales
+  (pago registrado, cuenta saldada, vencimientos 8:05) y activar los demás celulares.
 - Probar en un iPhone real (instalación desde Safari) y en un Android real. Incluye el aviso de actualización: publicar una versión
   nueva y comprobar que el aviso aparece y que "Actualizar ahora" deja la versión nueva (si no, ver la red de seguridad en Decisiones).
 - Opcional: restringir la API key de Firebase por dominio (referrer) en Google Cloud Console.
