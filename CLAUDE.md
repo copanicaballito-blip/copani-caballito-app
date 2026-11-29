@@ -274,16 +274,19 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   Firestore `(default)` creada y reglas publicadas con los emails reales.
 - Probar con Firebase real: el login y las reglas no se pudieron probar desde el entorno web de Claude
   (no llega a Firebase ni a gstatic). El flujo se probó con un Firebase simulado (Playwright, rutas a gstatic).
-- GitHub Pages hoy publica desde la rama `chore/base-del-repo`, carpeta `/docs` (`main` no tiene la app todavía).
-  Al fusionar a `main`, cambiar la fuente en Settings > Pages.
+- `main` tiene la app desde el 29/11/2026 (versión 1.2.0): el dueño autorizó la fusión ("fusioná a main") y se hizo por avance rápido
+  (main solo tenía el commit inicial). GitHub Pages sigue publicando desde la rama `chore/base-del-repo` hasta que el dueño cambie la
+  fuente en Settings > Pages a rama `main`, carpeta `/docs`. DESPUÉS de ese cambio, publicar una versión nueva = avanzar `main` a la rama
+  de trabajo (`git push origin chore/base-del-repo:main`), y eso se hace solo con autorización explícita del dueño ("fusioná a main"),
+  salvo que él deje una autorización permanente.
 - Reglas de Firestore de la versión 1.1 (hay que republicarlas a mano): agregan `permitido()`/`porUid()` y las colecciones `disponibilidad` y `usuarios`.
   Se pega desde `function gastoValido(g) {` hasta el final (el bloque `autorizado()` con los emails reales NO se toca). Sin eso la app sigue andando
   pero: aviso rojo en "Disponibilidad y Pagos" (no guarda lo disponible) y no se ofrece cambiar el email.
 - NOTIFICACIONES PUSH (implementadas en la versión 1.2.0, opción gratuita con GitHub; la opción instantánea con Cloud Functions/Blaze quedó
   descartada por ahora): para que EMPIECEN A SALIR falta, por parte del dueño: (1) republicar las reglas (`eventos`, `suscripciones`, `config`,
   `informes`; se pega desde `function gastoValido(g) {` hasta el final); (2) crear el usuario "robot" en Authentication y agregar su email a
-  `autorizado()` de las reglas; (3) cargar los secrets `ROBOT_EMAIL` y `ROBOT_CLAVE` en GitHub; (4) AUTORIZAR la fusión a `main` (los horarios solo
-  corren desde la rama por defecto; sin esa autorización explícita no se fusiona) y cambiar la fuente de Pages a `main`/`docs`; (5) en cada
+  `autorizado()` de las reglas; (3) cargar los secrets `ROBOT_EMAIL` y `ROBOT_CLAVE` en GitHub; (4) fusión a `main` HECHA el 29/11/2026 (los horarios solo
+  corren desde la rama por defecto); falta que el dueño cambie la fuente de Pages a `main`/`docs`; (5) en cada
   celular, tocar "Activar" (iPhone: instalar la app, iOS 16.4+); (6) probar con Actions → "Notificaciones push" → Run workflow (tipo `eventos`,
   prueba tildada). Nada de esto se probó con Google/Apple/Mozilla, Firebase ni GitHub reales desde el entorno web de Claude.
 - Probar en un iPhone real (instalación desde Safari) y en un Android real. Incluye el aviso de actualización: publicar una versión
