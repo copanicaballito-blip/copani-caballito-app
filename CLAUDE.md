@@ -276,11 +276,15 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   Firestore `(default)` creada y reglas publicadas con los emails reales.
 - Probar con Firebase real: el login y las reglas no se pudieron probar desde el entorno web de Claude
   (no llega a Firebase ni a gstatic). El flujo se probó con un Firebase simulado (Playwright, rutas a gstatic).
-- `main` tiene la app desde el 29/11/2026 (versión 1.2.0): el dueño autorizó la fusión ("fusioná a main") y se hizo por avance rápido
-  (main solo tenía el commit inicial). GitHub Pages sigue publicando desde la rama `chore/base-del-repo` hasta que el dueño cambie la
-  fuente en Settings > Pages a rama `main`, carpeta `/docs`. DESPUÉS de ese cambio, publicar una versión nueva = avanzar `main` a la rama
-  de trabajo (`git push origin chore/base-del-repo:main`), y eso se hace solo con autorización explícita del dueño ("fusioná a main"),
-  salvo que él deje una autorización permanente.
+- PUBLICACIÓN: `main` tiene la app desde el 29/11/2026 (el dueño autorizó la primera fusión; avance rápido, `main` solo tenía el commit
+  inicial) y GitHub Pages publica desde `main`, carpeta `/docs` (el dueño ya cambió la fuente). AUTORIZACIÓN PERMANENTE del dueño (30/11/2026,
+  "publicá las nuevas versiones automáticamente"): las versiones nuevas se publican SOLAS, sin que tenga que pedir "fusioná a main" cada vez.
+  Cómo: cuando termino un cambio para el equipo (número de `package.json` subido, `npm run actualizar-version` hecho, `npm test` en verde y las
+  pruebas de pantalla pasadas) avanzo `main` por AVANCE RÁPIDO (`git push origin chore/base-del-repo:main`), verifico el CI y le cuento al dueño qué
+  se publicó y cómo probarlo (la app instalada muestra el aviso "Hay una versión nueva"). LÍMITES: nunca force-push ni reescribir historia; si `main`
+  no se puede avanzar sin conflicto o el CI falla, NO se fuerza: se corrige o se avisa; no se publica nada que el dueño no haya pedido ni nada con
+  pruebas en rojo; los cambios solo de documentación no se publican aparte (viajan con la próxima versión). Esta autorización cubre publicar en
+  `main`; cualquier otra acción hacia afuera (borrar ramas, cambiar ajustes del repositorio, abrir PR) sigue necesitando su pedido.
 - Reglas de Firestore de la versión 1.1 (hay que republicarlas a mano): agregan `permitido()`/`porUid()` y las colecciones `disponibilidad` y `usuarios`.
   Se pega desde `function gastoValido(g) {` hasta el final (el bloque `autorizado()` con los emails reales NO se toca). Sin eso la app sigue andando
   pero: aviso rojo en "Disponibilidad y Pagos" (no guarda lo disponible) y no se ofrece cambiar el email.
@@ -288,7 +292,7 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   descartada por ahora): para que EMPIECEN A SALIR falta, por parte del dueño: (1) republicar las reglas (`eventos`, `suscripciones`, `config`,
   `informes`; se pega desde `function gastoValido(g) {` hasta el final); (2) crear el usuario "robot" en Authentication y agregar su email a
   `autorizado()` de las reglas; (3) cargar los secrets `ROBOT_EMAIL` y `ROBOT_CLAVE` en GitHub; (4) fusión a `main` HECHA el 29/11/2026 (los horarios solo
-  corren desde la rama por defecto); falta que el dueño cambie la fuente de Pages a `main`/`docs`; (5) en cada
+  corren desde la rama por defecto) y fuente de Pages cambiada a `main`/`docs` por el dueño; (5) en cada
   celular, tocar "Activar" (iPhone: instalar la app, iOS 16.4+); (6) probar con Actions → "Notificaciones push" → Run workflow (tipo `eventos`,
   prueba tildada). HECHO por el dueño el 29/11/2026: los 6 pasos, y la notificación de prueba llegó a su celular. Falta observar los avisos reales
   (pago registrado, cuenta saldada, vencimientos 8:05) y activar los demás celulares.
