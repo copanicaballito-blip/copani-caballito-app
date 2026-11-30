@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { htmlConfirmarPagos, htmlDisponibilidad, partesVivas, conPuntos } from "../docs/vista-disponibilidad.js";
-import { htmlConfig, htmlEstadoVersion, htmlNotificaciones } from "../docs/vista-config.js";
+import { htmlConfig, htmlContacto, htmlEstadoVersion, htmlNotificaciones, textoVistaWhapp } from "../docs/vista-config.js";
 import { agregarPago, crearRemito, gastosAPagar, hoyISO, pagosDelPlan, remitosDe } from "../docs/logica.js";
 import { htmlDeuda, htmlFormDeuda, htmlFormPago, htmlFormRemito, htmlListaRemitos, htmlTotalesRemitos, textoVistaMonto, htmlVistaPago } from "../docs/vista-deuda.js";
 
@@ -241,4 +241,25 @@ test("Deuda Copani: la vista previa del pago muestra cómo se reparte entre los 
   assert.ok(texto(htmlVistaPago(REMITOS, 50, "ccc")).includes("Remito 207 $ 50,00"), "con 'Empezar por' arranca por ese");
   assert.ok(!htmlVistaPago(REMITOS, 600000).includes("<img"), "el número de remito se escapa");
   assert.ok(a.nro === MALO && c.nro === "207");
+});
+
+test("Configuración: sección 'Contacto Copani' con nombre y WhatsApp, en la nube y en la demo; lo escrito se escapa", () => {
+  const base = { modo: "nube", email: "ana@ejemplo.com", puedeCambiarEmail: true, version: { numero: "1.4.0", fecha: "2026-12-01" }, estadoVersion: { hay: "al-dia" } };
+  for (const modo of ["nube", "demo"]) {
+    const html = htmlConfig({ ...base, modo });
+    assert.ok(html.includes("Contacto Copani") && html.includes('id="form-contacto"') && html.includes('name="nombre"') && html.includes('name="whapp"'), modo);
+    assert.ok(html.includes("Guardar contacto"));
+  }
+  const lleno = htmlConfig({ ...base, contacto: { nombre: MALO, whapp: "11 2345-6789" } });
+  assert.ok(!lleno.includes("<img") && lleno.includes("&lt;img src=x"), "el nombre se escapa");
+  assert.ok(lleno.includes('value="11 2345-6789"') && lleno.includes("Se usará +5491123456789"));
+  assert.ok(htmlContacto().includes('value=""'));
+  assert.equal(textoVistaWhapp(""), "");
+  assert.equal(textoVistaWhapp("+54 9 11 2345-6789"), "Se usará +5491123456789");
+  assert.match(textoVistaWhapp("123"), /Todavía no parece un número válido/);
+});
+
+test("Deuda Copani: el botón 'Enviar a Contacto Copani' está junto a 'Extraer reporte'", () => {
+  const html = htmlDeuda({ deuda: DEUDA, detalles: REMITOS, hoy: "2026-11-30" });
+  assert.ok(html.includes('data-deuda="enviar-reporte"') && html.includes("Enviar a Contacto Copani") && html.includes('data-deuda="reporte"'));
 });

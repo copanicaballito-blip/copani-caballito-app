@@ -430,6 +430,7 @@ export function coincideBusqueda(gasto, texto) {
     etiquetaForma(gasto.formaPago),
     String(gasto.monto),
     formatoPesos(gasto.monto),
+    (gasto.remitoNros ?? []).join(" "),
   ].join(" "));
   return palabras.every((p) => pajar.includes(p));
 }
@@ -1048,4 +1049,110 @@ export function resumenDeuda(deuda, detalles) {
   excedentes = aCentavos(excedentes);
   const cargada = deuda ? deuda.monto : null;
   return { cargada, fecha: deuda?.fecha ?? null, excedentes, actual: cargada === null ? null : aCentavos(cargada - excedentes) };
+}
+
+// ---- Remitos unificados en Gastos ------------------------------------------------------------
+// En la solapa Gastos los remitos de la misma fecha se ven como UN solo gasto, "Remitos Copani - 14/11/2026", que es la suma
+// de todos (si no, la lista se llena de remitos). Es solo una VISTA: los remitos siguen siendo gastos sueltos en la base (la
+// solapa Deuda Copani trabaja con ellos uno por uno). El gasto unificado se arma al vuelo, no se guarda: tiene `agrupado: true`
+// y nunca hay que escribirlo en la base (los pagos que le toquen se reparten entre sus remitos con `repartirPago`).
+
+export const PREFIJO_REMITOS = "Remitos Copani";
+
+/**
+ * Reemplaza los remitos de `lista` por un gasto unificado por fecha de remito (los demás gastos quedan como están).
+ * El unificado suma los importes; lo pagado es lo aplicado a cada remito (sin los excedentes, que bajan la deuda y no el
+ * remito); queda "Pagado" solo si TODOS sus remitos están pagados, y si no "A pagar". Su id es `remitos~aaaa-mm-dd`.
+ */
+export function agruparRemitos(lista) {
+  const resto = [];
+  const porFecha = new Map();
+  for (const g of lista) {
+    if (!esRemito(g)) {
+      resto.push(g);
+    } else if (porFecha.has(g.fechaRemito)) {
+      porFecha.get(g.fechaRemito).push(g);
+    } else {
+      porFecha.set(g.fechaRemito, [g]);
+    }
+  }
+  const unificados = [...porFecha.entries()].map(([fechaRemito, miembros]) => {
+    const detalles = miembros.map(detalleRemito).sort(porAntiguedad);
+    const pagos = [];
+    for (const d of detalles) {
+      if (d.manual > 0) pagos.push({ fecha: d.vence, monto: d.manual }); // marcado "Pagado" a mano: cuenta como pagado
+      for (const p of d.pagos) {
+        const aplicado = aCentavos(p.monto - p.excedente);
+        if (aplicado > 0) pagos.push({ fecha: p.fecha, monto: aplicado });
+      }
+    }
+    return {
+      id: `remitos~${fechaRemito}`,
+      descripcion: `${PREFIJO_REMITOS} - ${formatoFecha(fechaRemito)}`,
+      monto: aCentavos(detalles.reduce((suma, d) => suma + d.importe, 0)),
+      fechaPago: detalles.map((d) => d.vence).sort()[0],
+      estado: detalles.every((d) => d.saldo === 0) ? "pagado" : "a_pagar",
+      rubro: RUBRO_REMITO,
+      pagos,
+      agrupado: true,
+      fechaRemito,
+      remitoIds: detalles.map((d) => d.id),
+      remitoNros: detalles.map((d) => d.nro),
+    };
+  });
+  return [...resto, ...unificados];
+}
+
+// ---- Contacto Copani (WhatsApp) ---------------------------------------------------------------
+// Configuración → "Contacto Copani": nombre y número de WhatsApp de la persona a quien se le manda el reporte de remitos.
+
+export const NOMBRE_CONTACTO_MAX = 40;
+
+/**
+ * Un celular argentino escrito como sea ("11 2345-6789", "011 15 2345 6789", "+54 9 11 2345-6789", "5491123456789") al número
+ * que pide WhatsApp: código de país y sin signos ni ceros ("5491123456789"). Un número de otro país se acepta si trae su código
+ * de país (11 a 15 cifras). Devuelve null si no se puede interpretar.
+ */
+export function normalizarWhatsApp(texto) {
+  let d = String(texto ?? "").replace(/\D/g, "");
+  if (d.startsWith("00")) d = d.slice(2);
+  if (d.startsWith("54")) {
+    d = d.slice(2);
+    if (d.startsWith("9")) d = d.slice(1);
+  } else {
+    if (d.startsWith("0")) d = d.slice(1);
+    if (d.length === 12) { // código de área + "15" + número (de 8 cifras): se saca el 15
+      for (const area of [2, 3, 4]) {
+        if (d.slice(area, area + 2) === "15") {
+          d = d.slice(0, area) + d.slice(area + 2);
+          break;
+        }
+      }
+    }
+    if (d.length === 11 && d.startsWith("9")) d = d.slice(1);
+    if (d.length > 10) return d.length <= 15 ? d : null; // de otro país: ya trae su código
+  }
+  return d.length === 10 ? `549${d}` : null;
+}
+
+/** "Hola Carolina te paso el reporte al día de hoy" */
+export function mensajeReporteCopani(nombre) {
+  return `Hola ${String(nombre ?? "").trim()} te paso el reporte al día de hoy`;
+}
+
+/** Link que abre el chat de WhatsApp con ese número y el mensaje ya escrito (no puede adjuntar archivos). */
+export function enlaceWhatsApp(numero, mensaje) {
+  return `https://wa.me/${numero}?text=${encodeURIComponent(mensaje)}`;
+}
+
+/** Mensaje de error en español si el contacto no se puede guardar, o null. Los dos campos vacíos = borrar el contacto. */
+export function validarContacto({ nombre, whapp }) {
+  const n = String(nombre ?? "").trim();
+  const w = String(whapp ?? "").trim();
+  if (!n && !w) return null;
+  if (!n) return "Escribí el nombre del contacto.";
+  if (n.length > NOMBRE_CONTACTO_MAX) return `El nombre es muy largo (máximo ${NOMBRE_CONTACTO_MAX} letras).`;
+  if (!w) return "Escribí el número de WhatsApp del contacto.";
+  if (!normalizarWhatsApp(w)) return "El número de WhatsApp no parece válido: escribilo con código de área, por ejemplo 11 2345-6789.";
+  return null;
 }

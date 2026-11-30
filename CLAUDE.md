@@ -32,7 +32,9 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - Solapa "Deuda Copani": seguimiento de la deuda con el proveedor principal "Cabaña San Ignacio" (alias Copani): deuda congelada
   (monto + fecha, editable), remitos (Nro./fecha/importe) que también son gastos con vencimiento a 7 días y estado "A pagar", pagos
   que se reparten en cascada entre los remitos (del más antiguo al más reciente; el remanente baja la deuda y se anota en el remito más nuevo), detalle de remitos (Pagado verde / Pendiente naranja) y
-  reporte PDF ("Extraer reporte").
+  reporte PDF ("Extraer reporte"). En la solapa Gastos los remitos de una misma fecha se ven como UN solo gasto, "Remitos Copani - fecha", que es la suma de
+  todos. Configuración → "Contacto Copani" (nombre + WhatsApp) y botón "Enviar a Contacto Copani": comparte el PDF por WhatsApp con el mensaje "Hola {nombre} te paso el
+  reporte al día de hoy".
 - Notificaciones push a todos los usuarios: vencimientos del día (una vez por día, 8:05), pago registrado y cuenta saldada. Activas
   por defecto; se apagan y encienden en Configuración (por dispositivo).
 
@@ -143,6 +145,29 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   en un lector de PDF de celular. Descarga: igual que el Excel (`entregarArchivo`: Compartir en iPhone, descarga normal en el resto).
   (10) QUEDÓ FUERA (no se pidió): historial de cambios de la deuda, pagos a la deuda sin remito (se resuelve con "Cargar deuda"), forma de pago en el reporte de
   Disponibilidad y Pagos, y Excel de remitos. El selector "Cómo se pagó" arranca en "Sin definir" (no se supone Transferencia).
+  (11) REMITOS UNIFICADOS EN GASTOS (versión 1.4.0; `agruparRemitos` en `logica.js`, sección "Remitos unificados en Gastos"): pedido del dueño ("unificá el gasto con el nombre
+  'Remitos Copani - fecha' y que ese gasto sea la suma de todos los remitos de la misma fecha, si no la lista de gastos se hace muy grande"). Es SOLO UNA VISTA: en la base los
+  remitos siguen siendo gastos sueltos; `mezclar()` (app.js) arma `gastos = agruparRemitos(unicos) + recurrentes` y por eso la lista de Gastos, los totales, la lupa, el
+  planificador de Disponibilidad y Pagos, el Excel mensual (y sus cierres) y el aviso de vencimientos de las 8:05 (`automatizacion/notificaciones.js`) ven UN gasto por fecha de
+  remito. La solapa Deuda Copani, el reporte PDF y las reglas siguen trabajando con los remitos sueltos (`unicos`). "Misma fecha" = la FECHA DEL REMITO (no el vencimiento); aunque
+  haya un solo remito en esa fecha se ve como "Remitos Copani - dd/mm/aaaa". El gasto unificado tiene `agrupado: true`, `id` `remitos~aaaa-mm-dd`, `remitoIds`, `remitoNros`
+  (la lupa también busca por número de remito), monto = suma de importes, `fechaPago` = el vencimiento de sus remitos, estado "Pagado" solo si TODOS sus remitos están pagados
+  (si no, "A pagar", y "Vencido" se calcula como siempre) y `pagos` = lo aplicado a cada remito (sin los excedentes, que bajan la deuda y no el remito; un remito marcado "Pagado"
+  a mano cuenta como pagado). NUNCA se escribe en la base: `guardar()` lo rechaza; su detalle en Gastos es de SOLO LECTURA (lista de remitos con su saldo y un botón "Ir a Deuda Copani":
+  cargar pagos, editar o eliminar un remito se hace en esa solapa); un pago del planificador a un gasto unificado se REPARTE entre sus remitos (`pagarRemitosUnificados` →
+  `repartirPago` + `guardarVarios`, un evento de pago por remito tocado, así que la notificación dice "Remito 207 · Copani" y no el nombre unificado).
+  (12) CONTACTO COPANI Y ENVÍO POR WHATSAPP (versión 1.4.0; `normalizarWhatsApp`, `mensajeReporteCopani`, `enlaceWhatsApp`, `validarContacto` en `logica.js`; sección en `vista-config.js`;
+  `enviarReporteContacto` en `app.js`): pedido del dueño: en Configuración un "Contacto Copani" con "Nombre" y "Whapp" (celular) y, junto al reporte, la opción "Enviar a Contacto
+  Copani" que "abre el whapp y crea un mensaje que dice «Hola {nombre} te paso el reporte al día de hoy» y adjunta el pdf". El contacto se guarda en ESTE DISPOSITIVO (localStorage
+  `copani-contacto-v1`: así no hace falta tocar las reglas; cada persona lo carga una vez en su celular; compartirlo entre los 3 usuarios requeriría un documento nuevo en Firestore
+  y republicar reglas). El número se acepta como lo escriba la gente ("11 2345-6789", "011 15 2345-6789", "+54 9 11 2345-6789") y se normaliza al formato de WhatsApp
+  ("5491123456789"; un número de otro país con su código se acepta tal cual). LIMITACIÓN DE WHATSAPP: ningún enlace ni página puede adjuntar un archivo ni elegir el chat al mismo
+  tiempo (`wa.me` solo abre un chat con texto). Por eso el botón hace lo mejor posible: (a) donde el navegador puede compartir archivos (Chrome/Android, Safari/iPhone 15+) usa
+  Web Share (`navigator.share({files, text})`): se abre la lista de apps, se elige WhatsApp y ahí el chat del contacto, con el PDF y el mensaje ya cargados (el número NO se usa en
+  este camino; el mensaje además se copia al portapapeles porque WhatsApp a veces descarta el texto cuando hay un archivo); (b) donde no se puede (computadora, navegadores viejos)
+  baja el PDF y abre `https://wa.me/<número>?text=<mensaje>` (el chat del contacto con el mensaje escrito) para adjuntarlo a mano. El botón está en la solapa Deuda Copani, debajo de
+  "Extraer reporte" (la interpretación de "cuando se genera el reporte existe la opción"). Sin contacto cargado, el botón lleva a Configuración con el cursor en "Nombre". Probado con
+  Web Share simulado en Chromium; NO probado en un celular real (ver Pendiente).
 - Forma de pago: campo `formaPago` del GASTO (claves `manual_mp`, `debito_mp`, `manual_galicia`,
   `debito_galicia`, `efectivo`; ver `FORMAS_PAGO` en `docs/logica.js`). Es opcional: "Sin definir" = el campo
   no se guarda. Se interpretó "los pagos" del dueño como los gastos por pagar; los pagos parciales no
@@ -362,6 +387,8 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   celular, tocar "Activar" (iPhone: instalar la app, iOS 16.4+); (6) probar con Actions → "Notificaciones push" → Run workflow (tipo `eventos`,
   prueba tildada). HECHO por el dueño el 29/11/2026: los 6 pasos, y la notificación de prueba llegó a su celular. Falta observar los avisos reales
   (pago registrado, cuenta saldada, vencimientos 8:05) y activar los demás celulares.
+- ENVÍO POR WHATSAPP (1.4.0): probar en un celular real (Android e iPhone) que "Enviar a Contacto Copani" abre la lista de apps con el PDF y que el mensaje aparece (si no, pegarlo: queda
+  copiado). El contacto se guarda por dispositivo; si el dueño prefiere compartirlo entre los 3 usuarios, hay que guardarlo en Firestore (documento nuevo + reglas).
 - Probar en un iPhone real (instalación desde Safari) y en un Android real. Incluye el aviso de actualización: publicar una versión
   nueva y comprobar que el aviso aparece y que "Actualizar ahora" deja la versión nueva (si no, ver la red de seguridad en Decisiones).
 - Opcional: restringir la API key de Firebase por dominio (referrer) en Google Cloud Console.

@@ -1,6 +1,6 @@
 // Qué dice cada notificación. Cada función devuelve { titulo, cuerpo, etiqueta, url }: es lo que recibe el service worker
 // de la app (docs/sw.js) ya cifrado de punta a punta (el servicio de push de Google/Apple/Mozilla no puede leerlo).
-import { expandirRecurrentes, formatoPesos, gastosAPagar, saldoDe } from "../docs/logica.js";
+import { agruparRemitos, expandirRecurrentes, formatoPesos, gastosAPagar, saldoDe } from "../docs/logica.js";
 
 const MARCA_PRUEBA = "[PRUEBA] ";
 
@@ -28,9 +28,9 @@ export function notificacionDeEvento(evento) {
   };
 }
 
-/** Los gastos que vencen HOY y siguen sin pagar (con los meses de los recurrentes), el más atrasado primero. */
+/** Los gastos que vencen HOY y siguen sin pagar (con los meses de los recurrentes y los remitos de una fecha unificados), el más atrasado primero. */
 export function gastosQueVencenHoy(unicos, series, hoy) {
-  return gastosAPagar([...unicos, ...expandirRecurrentes(series, hoy)], hoy).filter((g) => g.fechaPago === hoy);
+  return gastosAPagar([...agruparRemitos(unicos), ...expandirRecurrentes(series, hoy)], hoy).filter((g) => g.fechaPago === hoy);
 }
 
 /** "Hoy vencen 3 gastos": los nombres (hasta 4) y el total que falta pagar. */

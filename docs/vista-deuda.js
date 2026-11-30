@@ -37,6 +37,9 @@ function htmlCabecera(deuda, detalles) {
         <button type="button" data-deuda="reporte">Extraer reporte</button>
         <button type="button" class="primario" data-deuda="cargar-deuda">Cargar deuda</button>
       </div>
+      <div class="deuda-botones">
+        <button type="button" class="whatsapp" data-deuda="enviar-reporte">Enviar a Contacto Copani</button>
+      </div>
     </section>
     <section class="resumen dos" aria-label="Resumen de remitos">
       <div class="dato"><span>Excedentes aplicados</span><strong class="${d.excedentes > 0 ? "verde" : ""}">${$(d.excedentes)}</strong><small>Pagos de más sobre remitos</small></div>

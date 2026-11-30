@@ -1,7 +1,7 @@
 // Cuadro de Configuración (engranaje): mi cuenta (contraseña, email de ingreso, salir) y "Acerca de" (versión).
 // Se dibuja una vez al abrirlo; lo que cambia después (el estado de la versión, los mensajes) se escribe en su lugar
 // para no borrar lo que la persona está tipeando.
-import { formatoFecha } from "./logica.js";
+import { enlaceWhatsApp, formatoFecha, normalizarWhatsApp } from "./logica.js";
 
 const esc = (texto) =>
   String(texto).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -51,13 +51,38 @@ export function htmlNotificaciones(estado) {
     ${activas ? `<button type="button" data-config="notif-probar" style="width:100%;margin-top:8px">Ver una notificación de prueba</button>` : ""}`;
 }
 
+/** Lo que dice debajo del campo de WhatsApp mientras se escribe: el número tal como se va a usar, o qué falta. */
+export function textoVistaWhapp(texto) {
+  if (!String(texto ?? "").trim()) return "";
+  const numero = normalizarWhatsApp(texto);
+  return numero ? `Se usará +${numero}` : "Todavía no parece un número válido: escribilo con código de área, por ejemplo 11 2345-6789.";
+}
+
+/** Sección "Contacto Copani": a quién se le manda el reporte de remitos por WhatsApp (se guarda en este dispositivo). */
+export function htmlContacto(contacto = { nombre: "", whapp: "" }) {
+  return `
+    <form id="form-contacto" novalidate>
+      <p class="nota">Es a quien le mandás el reporte de remitos por WhatsApp desde “Deuda Copani”. Se guarda en este dispositivo.</p>
+      <label>Nombre
+        <input name="nombre" maxlength="40" autocomplete="off" placeholder="Ej. Carolina" value="${esc(contacto.nombre ?? "")}">
+      </label>
+      <label>WhatsApp (celular con código de área)
+        <input name="whapp" type="tel" inputmode="tel" autocomplete="off" placeholder="Ej. 11 2345-6789" value="${esc(contacto.whapp ?? "")}">
+      </label>
+      <p class="nota" id="vista-whapp" aria-live="polite">${esc(textoVistaWhapp(contacto.whapp))}</p>
+      <p class="error" id="error-contacto" role="alert"></p>
+      <p class="ok" id="ok-contacto" role="status"></p>
+      <button class="primario" style="width:100%">Guardar contacto</button>
+    </form>`;
+}
+
 /**
  * @param modo "nube" o "demo"
  * @param email email con el que se ingresó
  * @param puedeCambiarEmail true cuando la persona ya está registrada por identificador (ver datos.js: inscribirUsuario)
  * @param version { numero, fecha } de la app instalada
  */
-export function htmlConfig({ modo, email, puedeCambiarEmail, version, estadoVersion, estadoNotif = { tipo: "revisando" } }) {
+export function htmlConfig({ modo, email, puedeCambiarEmail, version, estadoVersion, estadoNotif = { tipo: "revisando" }, contacto = { nombre: "", whapp: "" } }) {
   const cuenta = modo === "nube"
     ? `
       <h3>Mi cuenta</h3>
@@ -108,6 +133,9 @@ export function htmlConfig({ modo, email, puedeCambiarEmail, version, estadoVers
       ${cuenta}
 
       ${modo === "nube" ? `<h3>Notificaciones</h3><div id="cfg-notif">${htmlNotificaciones(estadoNotif)}</div>` : ""}
+
+      <h3>Contacto Copani</h3>
+      <div id="cfg-contacto">${htmlContacto(contacto)}</div>
 
       <h3>Acerca de la app</h3>
       <div class="cfg-fila"><span>Aplicación</span><strong>Copani Caballito · Gastos</strong></div>

@@ -39,6 +39,19 @@ test("los gastos que vencen hoy: sin pagar, con saldo, y con los meses de los re
   assert.deepEqual(gastosQueVencenHoy(unicos, [], "2026-12-06"), []);
 });
 
+test("los remitos de Copani que vencen hoy llegan como UN gasto 'Remitos Copani - fecha' (igual que en la lista de Gastos)", () => {
+  const remito = (id, nro, importe, pagos = []) => ({
+    id, descripcion: `Remito ${nro} · Copani`, monto: importe, fechaPago: "2026-12-04", estado: "a_pagar", rubro: "productos", pagos,
+    remito: nro, fechaRemito: "2026-11-27", cargadoEn: `2026-11-27T10:00:0${id.length}Z`,
+  });
+  const unicos = [g("a", "Luz", 38000, "2026-12-04"), remito("r", "207", 98640.5), remito("rr", "200", 1000, [{ fecha: "2026-12-01", monto: 400 }]), remito("rrr", "N/A", 500, [{ fecha: "2026-12-02", monto: 500 }])];
+  const lista = gastosQueVencenHoy(unicos, [], "2026-12-04");
+  assert.deepEqual(lista.map((x) => x.descripcion), ["Luz", "Remitos Copani - 27/11/2026"]);
+  const n = notificacionDeVencimientos(lista, "2026-12-04");
+  assert.equal(n.titulo, "Hoy vencen 2 gastos");
+  assert.equal(n.cuerpo, "Luz y Remitos Copani - 27/11/2026. Total a pagar: $ 137.240,50."); // 38.000 + 98.640,50 + 600 (lo que falta del 200)
+});
+
 test("vencimientos: singular, y con muchos gastos nombra 4 y dice cuántos más", () => {
   assert.deepEqual(
     [notificacionDeVencimientos([g("a", "Luz", 38000, "2026-12-04")], "2026-12-04").titulo, notificacionDeVencimientos([g("a", "Luz", 38000, "2026-12-04")], "2026-12-04").cuerpo],

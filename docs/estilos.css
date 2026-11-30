@@ -375,3 +375,6 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .reparto li small { grid-column: 1 / -1; color: var(--suave); }
 .reparto li.verde { background: #e7f4e8; color: #1b5e20; }
 .reparto li.verde small { color: #2e7d32; }
+button.whatsapp { background: #1f7a4a; border-color: #1f7a4a; color: #fff; font-weight: 700; }
+.deuda-botones + .deuda-botones { margin-top: 8px; }
+#form-contacto .nota { margin-bottom: 10px; }

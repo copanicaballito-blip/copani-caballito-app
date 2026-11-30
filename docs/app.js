@@ -10,13 +10,14 @@ import {
   FUENTES, gastosAPagar, fuentePorDefecto, sugerirPlan, limpiarPlan, errorDelPlan, pagosDelPlan,
   disponibleDespuesDePagar, resumenPlan, parseDisponible, disponiblesDe, eventoDePago, montoAlMarcarPagado,
   esRemito, remitosDe, crearRemito, editarRemito, validarRemito, validarPagoDeuda, repartirPago, validarDeuda, etiquetaComoSePago,
-  formatoPesosCentavos, sumarDias, DIAS_VENCIMIENTO_REMITO, numeroConComa,
+  formatoPesosCentavos, sumarDias, DIAS_VENCIMIENTO_REMITO, numeroConComa, agruparRemitos,
+  normalizarWhatsApp, mensajeReporteCopani, enlaceWhatsApp, validarContacto,
 } from "./logica.js";
 import {
   htmlDeuda, htmlListaRemitos, htmlTotalesRemitos, htmlFormDeuda, htmlFormRemito, htmlFormPago, textoVistaMonto, htmlVistaPago,
 } from "./vista-deuda.js";
 import { htmlDisponibilidad, htmlConfirmarPagos, partesVivas, conPuntos } from "./vista-disponibilidad.js";
-import { htmlConfig, htmlEstadoVersion, htmlNotificaciones } from "./vista-config.js";
+import { htmlConfig, htmlEstadoVersion, htmlNotificaciones, textoVistaWhapp } from "./vista-config.js";
 import { crearNotificaciones } from "./notificaciones.js";
 import { crearReporteXlsx, nombreArchivoReporte, fechaCorta } from "./reporte.js";
 import { TIPO_XLSX } from "./xlsx.js";
@@ -215,7 +216,8 @@ async function iniciar() {
 
 /** Junta los gastos de una sola vez con los meses que generan los gastos recurrentes. */
 function mezclar() {
-  gastos = [...unicos, ...expandirRecurrentes(series, hoyISO())];
+  // Los remitos de una misma fecha se ven como UN gasto ("Remitos Copani - fecha"); en Deuda Copani se trabaja con los sueltos (`unicos`).
+  gastos = [...agruparRemitos(unicos), ...expandirRecurrentes(series, hoyISO())];
 }
 
 /** Aviso rojo cuando una colección nueva (recurrentes, cierres) todavía no tiene permiso: lo demás sigue andando. */
@@ -446,6 +448,7 @@ function tarjeta(g, hoy, arrastradoDe) {
     g.rubro && etiquetaRubro(g.rubro),
     g.formaPago && etiquetaForma(g.formaPago),
     g.recurrente && "↻ Mensual",
+    g.agrupado && `${g.remitoIds.length} ${g.remitoIds.length === 1 ? "remito" : "remitos"}`,
   ].filter(Boolean);
   const forma = etiquetas.length ? `<div class="forma">${etiquetas.map(esc).join(" · ")}</div>` : "";
   const parcial = (g.pagos ?? []).length
@@ -515,6 +518,7 @@ function pintarDetalle() {
     cerrarDetalle();
     return;
   }
+  if (g.agrupado) return pintarDetalleUnificado(g);
   const hoy = hoyISO();
   const ef = estadoEfectivo(g, hoy);
   const rel = textoVencimiento(g, hoy);
@@ -573,6 +577,35 @@ function pintarDetalle() {
   if (!dlgDetalle.open) dlgDetalle.showModal();
 }
 
+/** Detalle de "Remitos Copani - fecha": solo se mira (los pagos, cambios y borrados se hacen remito por remito en Deuda Copani). */
+function pintarDetalleUnificado(g) {
+  const hoy = hoyISO();
+  const ef = estadoEfectivo(g, hoy);
+  const rel = textoVencimiento(g, hoy);
+  const remitos = remitosDe(unicos.filter((r) => g.remitoIds.includes(r.id)));
+  $("#detalle-cuerpo").innerHTML = `
+    <div class="det-cab">
+      <h2>${esc(g.descripcion)}</h2>
+      <span class="badge estado-${ef}">${ETIQUETAS[ef]}</span>
+    </div>
+    <dl class="datos">
+      <div><dt>Monto (suma de los remitos)</dt><dd>${formatoPesos(g.monto)}</dd></div>
+      <div><dt>Fecha de pago</dt><dd>${formatoFecha(g.fechaPago)}${rel ? `<br><small>${rel}</small>` : ""}</dd></div>
+      <div><dt>Total pagado</dt><dd>${formatoPesos(pagadoDe(g))}</dd></div>
+      <div><dt>Saldo a pagar</dt><dd>${formatoPesos(saldoDe(g))}</dd></div>
+    </dl>
+    <h3>Remitos de esta fecha (${remitos.length})</h3>
+    <ul class="pagos">${remitos.map((r) => `
+      <li><span>Remito ${esc(r.nro)}<small class="aparte">${r.saldo > 0 ? `Pendiente · saldo ${formatoPesosCentavos(r.saldo)}` : "Pagado"}</small></span><strong>${formatoPesosCentavos(r.importe)}</strong></li>`).join("")}
+    </ul>
+    <p class="nota">Es la suma de los remitos con esa fecha. Para cargar pagos, editar o eliminar un remito usá la solapa “Deuda Copani”.</p>
+    <div class="acciones">
+      <button type="button" data-accion="ir-deuda">Ir a Deuda Copani</button>
+      <button type="button" data-accion="cerrar">Cerrar</button>
+    </div>`;
+  if (!dlgDetalle.open) dlgDetalle.showModal();
+}
+
 function cerrarDetalle() {
   detalleId = null;
   if (dlgDetalle.open) dlgDetalle.close();
@@ -594,6 +627,17 @@ dlgDetalle.addEventListener("close", () => {
 dlgDetalle.addEventListener("click", (ev) => {
   const g = gastos.find((x) => x.id === detalleId);
   if (!g) return;
+  if (g.agrupado) { // solo se mira: lo único que se puede hacer es cerrar o ir a Deuda Copani
+    const accion = ev.target.closest("[data-accion]")?.dataset.accion;
+    if (accion === "cerrar") cerrarDetalle();
+    if (accion === "ir-deuda") {
+      cerrarDetalle();
+      pestana = "deuda";
+      render();
+      window.scrollTo(0, 0);
+    }
+    return;
+  }
 
   const estado = ev.target.closest("[data-estado]")?.dataset.estado;
   if (estado) {
@@ -815,10 +859,15 @@ async function entregarArchivo(nombre, bytes, tipo = TIPO_XLSX) {
       // si Compartir falla por otro motivo, se intenta la descarga directa
     }
   }
+  descargarArchivo(archivo);
+}
+
+/** Descarga normal del navegador (todo se hace en el momento: sirve dentro de un toque, antes de abrir otra pestaña). */
+function descargarArchivo(archivo) {
   const url = URL.createObjectURL(archivo);
   const enlace = document.createElement("a");
   enlace.href = url;
-  enlace.download = nombre;
+  enlace.download = archivo.name;
   document.body.append(enlace);
   enlace.click();
   enlace.remove();
@@ -881,6 +930,7 @@ setInterval(() => {
 // ---- Varios --------------------------------------------------------------------------------
 
 function guardar(gasto) {
+  if (gasto?.agrupado) return console.error("Un gasto unificado de remitos no se guarda: se paga repartiendo entre sus remitos.");
   // No se espera la respuesta del servidor: la lista se actualiza sola al llegar el cambio.
   if (gasto.recurrente) return guardarMesRecurrente(gasto);
   datos.guardar(gasto).catch(falloAlGuardar);
@@ -1269,8 +1319,11 @@ dlgPagos.addEventListener("click", (ev) => {
   escrito = {};
   guardarPlan();
   for (const p of pagos) {
-    registrarPago(p.gasto, p.monto, saldoDe(p.despues));
-    guardar(p.despues);
+    if (p.gasto.agrupado) pagarRemitosUnificados(p.gasto, p.monto, hoy);
+    else {
+      registrarPago(p.gasto, p.monto, saldoDe(p.despues));
+      guardar(p.despues);
+    }
   }
   if (descuento) {
     disp = { ...(disp ?? {}), ...descuento };
@@ -1281,10 +1334,40 @@ dlgPagos.addEventListener("click", (ev) => {
   pintarDisponibilidad();
 });
 
+/** Un pago del planificador a "Remitos Copani - fecha": se reparte entre sus remitos (del más antiguo al más reciente), todos juntos o ninguno. */
+function pagarRemitosUnificados(grupo, monto, hoy) {
+  const detalles = remitosDe(unicos.filter((g) => grupo.remitoIds.includes(g.id)));
+  const r = repartirPago(detalles, { monto, fecha: hoy }); // el plan no deja pagar más que el saldo: no hay excedente
+  for (const p of r.partes) registrarPago(p.antes, p.parte, p.saldo, p.saldoAntes);
+  datos.guardarVarios(r.partes.map((p) => p.gasto)).catch(falloAlGuardar);
+}
+
 // ---- Configuración ---------------------------------------------------------------------------
+
+// Contacto Copani (Configuración): a quién se le manda el reporte por WhatsApp. Se guarda en ESTE dispositivo.
+const CLAVE_CONTACTO = "copani-contacto-v1";
+
+function leerContacto() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CLAVE_CONTACTO) ?? "null");
+    return { nombre: String(c?.nombre ?? ""), whapp: String(c?.whapp ?? "") };
+  } catch {
+    return { nombre: "", whapp: "" };
+  }
+}
+
+function guardarContactoLocal(contacto) {
+  try {
+    localStorage.setItem(CLAVE_CONTACTO, JSON.stringify(contacto));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function pintarConfig() {
   $("#config-cuerpo").innerHTML = htmlConfig({
+    contacto: leerContacto(),
     modo: datos.modo,
     email: usuario?.email ?? "",
     puedeCambiarEmail: puedeCambiarEmail === true,
@@ -1359,9 +1442,33 @@ dlgConfig.addEventListener("change", async (ev) => {
   }
 });
 
+dlgConfig.addEventListener("input", (ev) => {
+  if (ev.target.name === "whapp") $("#vista-whapp").textContent = textoVistaWhapp(ev.target.value);
+  if (ev.target.form?.id === "form-contacto") {
+    $("#error-contacto").textContent = "";
+    $("#ok-contacto").textContent = "";
+  }
+});
+
 dlgConfig.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const f = ev.target;
+  if (f.id === "form-contacto") {
+    const contacto = { nombre: f.nombre.value.trim(), whapp: f.whapp.value.trim() };
+    const error = validarContacto(contacto);
+    $("#ok-contacto").textContent = "";
+    if (error) {
+      $("#error-contacto").textContent = error;
+      return;
+    }
+    if (!guardarContactoLocal(contacto)) {
+      $("#error-contacto").textContent = "No se pudo guardar en este dispositivo (¿navegación privada?).";
+      return;
+    }
+    $("#error-contacto").textContent = "";
+    $("#ok-contacto").textContent = contacto.nombre ? `Listo: el reporte se le manda a ${contacto.nombre}.` : "Contacto borrado.";
+    return;
+  }
   const boton = f.querySelector("button.primario");
 
   if (f.id === "form-clave") {
@@ -1478,7 +1585,7 @@ function pintarDeuda() {
   let cursor = null;
   try { cursor = activo?.selectionStart ?? null; } catch { cursor = null; }
 
-  contenido.innerHTML = htmlDeuda({ deuda, detalles: remitosDe(gastos), busqueda: busquedaRemitos, abiertos: remitosAbiertos, hoy: hoyISO() });
+  contenido.innerHTML = htmlDeuda({ deuda, detalles: remitosDe(unicos), busqueda: busquedaRemitos, abiertos: remitosAbiertos, hoy: hoyISO() });
 
   if (enBuscador) {
     const campo = $("#buscar-remito");
@@ -1489,17 +1596,17 @@ function pintarDeuda() {
 
 /** Redibuja solo la lista de remitos (se usa mientras se escribe en el buscador). */
 function pintarListaRemitos() {
-  const detalles = remitosDe(gastos);
+  const detalles = remitosDe(unicos);
   const lista = contenido.querySelector('[data-vivo="remitos"]');
   if (lista) lista.innerHTML = htmlListaRemitos(detalles, { busqueda: busquedaRemitos, abiertos: remitosAbiertos, hoy: hoyISO() });
 }
 
-const remitoPorId = (id) => gastos.find((g) => g.id === id && esRemito(g));
+const remitoPorId = (id) => unicos.find((g) => g.id === id && esRemito(g));
 
 /** Abre el cuadro con el formulario que corresponda ("deuda", "remito" o "pago"). */
 function abrirDeuda(tipo, id = null) {
   const hoy = hoyISO();
-  const detalles = remitosDe(gastos);
+  const detalles = remitosDe(unicos);
   let html;
   if (tipo === "deuda") {
     html = htmlFormDeuda({ deuda, hoy });
@@ -1520,7 +1627,7 @@ function abrirDeuda(tipo, id = null) {
 function actualizarVistaPago() {
   const f = $("#form-pago-remito");
   if (!f) return;
-  $("#vista-pago").innerHTML = htmlVistaPago(remitosDe(gastos), parseMonto(f.monto.value), f.empezar.value || null);
+  $("#vista-pago").innerHTML = htmlVistaPago(remitosDe(unicos), parseMonto(f.monto.value), f.empezar.value || null);
 }
 
 contenido.addEventListener("click", (ev) => {
@@ -1535,6 +1642,7 @@ contenido.addEventListener("click", (ev) => {
     case "pago-remito": return abrirDeuda("pago", id);
     case "editar-remito": return abrirDeuda("remito", id);
     case "reporte": return descargarReporteDeuda(boton);
+    case "enviar-reporte": return enviarReporteContacto(boton);
     case "detalle":
       if (remitosAbiertos.has(id)) remitosAbiertos.delete(id);
       else remitosAbiertos.add(id);
@@ -1601,7 +1709,7 @@ function guardarDeudaCongelada(f) {
 function guardarRemito(f) {
   const id = f.dataset.rid || null;
   const entrada = { nro: f.nro.value, fecha: f.fecha.value, importe: parseMonto(f.importe.value) };
-  const error = validarRemito(entrada, gastos.filter(esRemito), id);
+  const error = validarRemito(entrada, unicos.filter(esRemito), id);
   if (error) {
     $("#error-remito").textContent = error;
     return;
@@ -1622,7 +1730,7 @@ function guardarRemito(f) {
 }
 
 function guardarPagoDeuda(f) {
-  const detalles = remitosDe(gastos);
+  const detalles = remitosDe(unicos);
   const empezarPor = f.empezar.value || null;
   const pago = { monto: parseMonto(f.monto.value), fecha: f.fecha.value, forma: f.forma.value, nota: f.nota.value };
   const error = validarPagoDeuda(pago, detalles);
@@ -1646,11 +1754,56 @@ async function descargarReporteDeuda(boton) {
   boton.disabled = true;
   try {
     const ahora = new Date();
-    const bytes = crearReporteDeudaPdf({ deuda, detalles: remitosDe(gastos), ahora });
+    const bytes = crearReporteDeudaPdf({ deuda, detalles: remitosDe(unicos), ahora });
     await entregarArchivo(nombreArchivoReporteDeuda(ahora), bytes, TIPO_PDF);
   } catch (e) {
     console.error(e);
     aviso("No se pudo armar el PDF. Probá de nuevo.");
+  } finally {
+    boton.disabled = false;
+  }
+}
+
+/**
+ * "Enviar a Contacto Copani": arma el PDF y lo manda por WhatsApp con el mensaje "Hola {nombre} te paso el reporte al día de hoy".
+ * WhatsApp no deja que una página elija el chat cuando lleva un archivo adjunto: con "Compartir" se abre la lista de apps, se elige
+ * WhatsApp y ahí el chat del contacto (el PDF y el mensaje ya vienen cargados). Donde el navegador no puede compartir archivos
+ * (computadora, navegadores viejos) se descarga el PDF y se abre el chat del contacto con el mensaje escrito, para adjuntarlo.
+ */
+async function enviarReporteContacto(boton) {
+  const contacto = leerContacto();
+  const numero = normalizarWhatsApp(contacto.whapp);
+  if (!contacto.nombre.trim() || !numero) {
+    aviso("Primero cargá el Contacto Copani (nombre y WhatsApp) en Configuración.");
+    pintarConfig();
+    if (!dlgConfig.open) dlgConfig.showModal();
+    setTimeout(() => $("#form-contacto [name=\"nombre\"]")?.focus(), 60);
+    return;
+  }
+  boton.disabled = true;
+  try {
+    const ahora = new Date();
+    const archivo = new File([crearReporteDeudaPdf({ deuda, detalles: remitosDe(unicos), ahora })], nombreArchivoReporteDeuda(ahora), { type: TIPO_PDF });
+    const mensaje = mensajeReporteCopani(contacto.nombre);
+    let copiado = false;
+    // WhatsApp a veces descarta el texto cuando se comparte un archivo: el mensaje queda copiado para pegarlo.
+    navigator.clipboard?.writeText(mensaje).then(() => { copiado = true; }, () => {});
+    if (navigator.canShare?.({ files: [archivo] })) {
+      try {
+        await navigator.share({ files: [archivo], text: mensaje, title: archivo.name });
+        aviso(`Elegí WhatsApp y el chat de ${contacto.nombre}.${copiado ? " Si el mensaje no aparece, pegalo: quedó copiado." : ""}`);
+        return;
+      } catch (e) {
+        if (e?.name === "AbortError") return; // se cerró la lista de apps: no es un error
+        console.error(e); // si Compartir falla por otro motivo, se prueba el camino de abajo
+      }
+    }
+    descargarArchivo(archivo);
+    window.open(enlaceWhatsApp(numero, mensaje), "_blank", "noopener");
+    aviso(`Se descargó el PDF y se abrió el chat de ${contacto.nombre} con el mensaje. Adjuntá el PDF (clip → Documento).`);
+  } catch (e) {
+    console.error(e);
+    aviso("No se pudo armar el reporte. Probá de nuevo.");
   } finally {
     boton.disabled = false;
   }

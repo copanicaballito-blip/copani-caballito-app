@@ -5,7 +5,7 @@ import {
   agregarPago, quitarPago, estadoEfectivo, gastosAPagar, totalesAPagar,
   sumarDias, esRemito, descripcionDeRemito, validarRemito, crearRemito, editarRemito, detalleRemito, remitosDe, resumenRemitos,
   pagosDeRemitos, ordenDePago, coincideRemito, validarPagoDeuda, repartirPago, validarDeuda, resumenDeuda,
-  eventoDePago, validarGasto,
+  eventoDePago, validarGasto, normalizarWhatsApp, mensajeReporteCopani, enlaceWhatsApp, validarContacto, agruparRemitos, coincideBusqueda, estadoEfectivo as estadoDe,
 } from "../docs/logica.js";
 
 // Los datos del reporte de ejemplo del dueño (30/11/2026): 5 remitos, 7 pagos, deuda cargada el 14/11.
@@ -349,4 +349,109 @@ test("validarDeuda", () => {
   assert.match(validarDeuda({ monto: null, fecha: "2026-11-14" }), /monto/);
   assert.match(validarDeuda({ monto: -5, fecha: "2026-11-14" }), /monto/);
   assert.match(validarDeuda({ monto: 10, fecha: "2026-02-31" }), /fecha/);
+});
+
+// ---- Remitos unificados en Gastos ----------------------------------------------------------------
+
+test("UNIFICADO: los remitos de la misma fecha se ven como un solo gasto 'Remitos Copani - fecha' con la suma", () => {
+  const luz = { id: "luz", descripcion: "Luz", monto: 38000, fechaPago: "2026-12-01", estado: "a_pagar", pagos: [] };
+  const lista = [luz, ...ejemplo()]; // 189 (02/11), 195 (03/11), 207, 200 y N/A (los tres del 14/11) — todos pagados
+  const r = agruparRemitos(lista);
+  assert.equal(r.length, 4, "Luz + una fila por fecha de remito (3 fechas)");
+  assert.equal(r[0], luz, "los gastos comunes no se tocan");
+  const u = r.find((g) => g.fechaRemito === "2026-11-14");
+  assert.equal(u.descripcion, "Remitos Copani - 14/11/2026");
+  assert.equal(u.id, "remitos~2026-11-14");
+  assert.equal(u.monto, aCentavos(98640 + 941889.6 + 282852), "es la suma de los tres remitos del 14/11");
+  assert.equal(u.fechaPago, "2026-11-21");
+  assert.equal(u.estado, "pagado", "todos sus remitos están pagados");
+  assert.equal(u.agrupado, true);
+  assert.deepEqual([...u.remitoNros].sort(), ["200", "207", "N/A"]);
+  assert.equal(u.remitoIds.length, 3);
+  assert.ok(!("remito" in u), "no es un remito (no lo toma esRemito)");
+  assert.ok(!esRemito(u));
+  assert.equal(pagadoDe(u), u.monto);
+  assert.equal(saldoDe(u), 0);
+  assert.equal(r.filter((g) => g.agrupado).length, 3);
+});
+
+test("UNIFICADO: pendiente si falta pagar algún remito; el pagado y el saldo son la suma de lo aplicado a cada uno", () => {
+  orden = 0;
+  const a = remito("a", "1", "2026-11-14", 1000, [{ fecha: "2026-11-15", monto: 1000 }]);
+  const b = remito("b", "2", "2026-11-14", 2000.5, [{ fecha: "2026-11-16", monto: 500.25 }]);
+  const c = remito("c", "3", "2026-11-14", 300);
+  const [u] = agruparRemitos([a, b, c]);
+  assert.equal(u.monto, 3300.5);
+  assert.equal(u.estado, "a_pagar");
+  assert.equal(pagadoDe(u), 1500.25);
+  assert.equal(saldoDe(u), 1800.25);
+  assert.deepEqual(u.pagos, [{ fecha: "2026-11-15", monto: 1000 }, { fecha: "2026-11-16", monto: 500.25 }]);
+  assert.equal(estadoDe(u, "2026-11-30"), "vencido", "vence el 21/11 y quedó impago");
+  assert.equal(estadoDe(u, "2026-11-20"), "a_pagar");
+  // los excedentes bajan la deuda: no cuentan como pagado del gasto unificado
+  const d = remito("d", "4", "2026-11-14", 100, [{ fecha: "2026-11-17", monto: 150 }]);
+  const [u2] = agruparRemitos([b, d]);
+  assert.equal(pagadoDe(u2), 600.25, "500,25 del 2 + 100 del 4 (los 50 de más no cuentan)");
+  assert.equal(saldoDe(u2), 1500.25);
+  // un remito marcado 'Pagado' a mano cuenta como pagado
+  const e = { ...remito("e", "5", "2026-11-14", 700), estado: "pagado" };
+  const [u3] = agruparRemitos([e, c]);
+  assert.equal(pagadoDe(u3), 700);
+  assert.equal(saldoDe(u3), 300);
+});
+
+test("UNIFICADO: un remito solo también se muestra como 'Remitos Copani - fecha'; no mezcla fechas ni recurrentes", () => {
+  orden = 0;
+  const solo = remito("a", "1", "2026-11-02", 500);
+  const otro = remito("b", "2", "2026-11-03", 700);
+  const rec = { id: "s~2026-11", descripcion: "Alquiler", monto: 10, fechaPago: "2026-11-05", estado: "a_pagar", pagos: [], recurrente: true };
+  const r = agruparRemitos([solo, otro, rec]);
+  assert.deepEqual(r.map((g) => g.descripcion), ["Alquiler", "Remitos Copani - 02/11/2026", "Remitos Copani - 03/11/2026"]);
+  assert.equal(r[1].monto, 500);
+  assert.deepEqual(agruparRemitos([]), []);
+  // ordenar/estado funcionan con el unificado como con cualquier gasto
+  assert.equal(estadoDe(r[1], "2026-11-30"), "vencido");
+});
+
+test("UNIFICADO: se puede buscar por número de remito con la lupa", () => {
+  const [u] = agruparRemitos(ejemplo().filter((g) => g.fechaRemito === "2026-11-14"));
+  assert.ok(coincideBusqueda(u, "207"));
+  assert.ok(coincideBusqueda(u, "n/a"));
+  assert.ok(coincideBusqueda(u, "remitos copani"));
+  assert.ok(coincideBusqueda(u, "14/11"));
+  assert.ok(!coincideBusqueda(u, "189"), "el 189 es de otra fecha");
+});
+
+// ---- Contacto Copani (WhatsApp) ----------------------------------------------------------------
+
+test("normalizarWhatsApp: celulares argentinos escritos de cualquier forma", () => {
+  for (const escrito of ["11 2345-6789", "1123456789", "(11) 2345 6789", "011 2345-6789", "011 15 2345-6789", "11 15 2345 6789", "+54 9 11 2345-6789", "+54 11 2345 6789", "54 9 11 2345 6789", "5491123456789", "0054 9 11 2345 6789", "9 11 2345 6789"]) {
+    assert.equal(normalizarWhatsApp(escrito), "5491123456789", escrito);
+  }
+  assert.equal(normalizarWhatsApp("2255 15 123456"), "5492255123456", "código de área de 4 cifras con 15");
+  assert.equal(normalizarWhatsApp("2255-123456"), "5492255123456");
+  assert.equal(normalizarWhatsApp("+54 9 2255 12-3456"), "5492255123456");
+});
+
+test("normalizarWhatsApp: otros países con su código, y lo que no sirve da null", () => {
+  assert.equal(normalizarWhatsApp("+1 415 555 2671"), "14155552671");
+  assert.equal(normalizarWhatsApp("+598 99 123 456"), "59899123456");
+  for (const malo of ["", "   ", "abc", "12345", "123456789", "+54 9 11 23", "1".repeat(16)]) assert.equal(normalizarWhatsApp(malo), null, JSON.stringify(malo));
+  assert.equal(normalizarWhatsApp(null), null);
+});
+
+test("mensaje del reporte y enlace de WhatsApp", () => {
+  assert.equal(mensajeReporteCopani("Carolina"), "Hola Carolina te paso el reporte al día de hoy");
+  assert.equal(mensajeReporteCopani("  Jesús  "), "Hola Jesús te paso el reporte al día de hoy");
+  assert.equal(enlaceWhatsApp("5491123456789", "Hola Jesús te paso el reporte al día de hoy"), "https://wa.me/5491123456789?text=Hola%20Jes%C3%BAs%20te%20paso%20el%20reporte%20al%20d%C3%ADa%20de%20hoy");
+});
+
+test("validarContacto: nombre y número juntos; los dos vacíos borran el contacto", () => {
+  assert.equal(validarContacto({ nombre: "Carolina", whapp: "11 2345-6789" }), null);
+  assert.equal(validarContacto({ nombre: "", whapp: "" }), null);
+  assert.equal(validarContacto({ nombre: "  ", whapp: "  " }), null);
+  assert.match(validarContacto({ nombre: "", whapp: "11 2345-6789" }), /nombre/);
+  assert.match(validarContacto({ nombre: "Carolina", whapp: "" }), /número de WhatsApp/);
+  assert.match(validarContacto({ nombre: "Carolina", whapp: "123" }), /no parece válido/);
+  assert.match(validarContacto({ nombre: "x".repeat(41), whapp: "11 2345-6789" }), /muy largo/);
 });
