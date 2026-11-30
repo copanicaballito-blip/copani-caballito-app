@@ -7,7 +7,7 @@
 //     también aparece en Gastos, con vencimiento a los 7 días y estado "A pagar".
 //  3. Detalle de remitos (Pagado en verde / Pendiente en naranja), con buscador, y los totales al pie.
 import {
-  COMO_SE_PAGO, ETIQUETAS_COMO_SE_PAGO, coincideRemito, esMonto, etiquetaComoSePago, formatoFecha, formatoPesosCentavos,
+  COMO_SE_PAGO, ETIQUETAS, ETIQUETAS_COMO_SE_PAGO, coincideRemito, contarRemitos, estadoDeRemito, filtrarRemitos, esMonto, etiquetaComoSePago, formatoFecha, formatoPesosCentavos,
   numeroConComa, parseMonto, repartirPago, resumenDeuda, resumenRemitos, textoVencimiento,
 } from "./logica.js";
 
@@ -69,16 +69,15 @@ function htmlPagosDeRemito(d) {
     : `<p class="nota">Todavía no tiene pagos cargados.</p>`;
 }
 
-/** Un remito: número, fechas, estado (Pagado verde / Pendiente naranja), cifras y botones. */
+/** Un remito: número, fechas, estado (Pagado verde / A pagar naranja / Vencido rojo), cifras y botones. */
 export function htmlRemito(d, { abierto = false, hoy } = {}) {
-  const pagado = d.estado === "pagado";
-  const clase = pagado ? "pagado" : "a_pagar";
-  const rel = pagado || !hoy ? "" : textoVencimiento(d.gasto, hoy);
+  const estado = hoy ? estadoDeRemito(d, hoy) : d.estado === "pagado" ? "pagado" : "a_pagar";
+  const rel = estado === "pagado" || !hoy ? "" : textoVencimiento(d.gasto, hoy);
   const cantidad = d.pagos.length + (d.manual > 0 ? 1 : 0);
   return `
-    <li class="remito estado-${clase}" data-remito="${esc(d.id)}">
-      <div class="fila"><span class="desc">Remito ${esc(d.nro)}</span><span class="badge estado-${clase}">${pagado ? "Pagado" : "Pendiente"}</span></div>
-      <div class="fecha">${formatoFecha(d.fecha)} · vence ${formatoFecha(d.vence)}${rel ? ` · <b${rel.startsWith("Venció") ? ' class="rojo"' : ""}>${esc(rel)}</b>` : ""}</div>
+    <li class="remito estado-${estado}" data-remito="${esc(d.id)}">
+      <div class="fila"><span class="desc">Remito ${esc(d.nro)}</span><span class="badge estado-${estado}">${ETIQUETAS[estado]}</span></div>
+      <div class="fecha">${formatoFecha(d.fecha)} · vence ${formatoFecha(d.vence)}${rel ? ` · <b${estado === "vencido" ? ' class="rojo"' : ""}>${esc(rel)}</b>` : ""}</div>
       <dl class="cifras">
         <div><dt>Importe</dt><dd>${$(d.importe)}</dd></div>
         <div><dt>Pago</dt><dd>${$(d.pago)}</dd></div>
@@ -95,20 +94,42 @@ export function htmlRemito(d, { abierto = false, hoy } = {}) {
     </li>`;
 }
 
-/** La lista de remitos (la más nueva arriba), ya filtrada por lo escrito en el buscador, y el cartel de "sin resultados". */
-export function htmlListaRemitos(detalles, { busqueda = "", abiertos = new Set(), hoy } = {}) {
+const TEXTO_FILTRO = { pendientes: "pendientes de pago", a_pagar: "por vencer", vencido: "vencidos", pagado: "pagados", todos: "" };
+
+/** Los botones de filtro (con cuántos remitos tiene cada uno). */
+export function htmlFiltrosRemitos(detalles, filtro, hoy) {
+  const cuenta = contarRemitos(detalles, hoy);
+  const botones = [["pendientes", "Pendientes"], ["a_pagar", "A pagar"], ["vencido", "Vencidos"], ["pagado", "Pagados"], ["todos", "Todos"]];
+  return `<nav class="filtros" aria-label="Filtrar remitos">${botones
+    .map(([clave, texto]) => `<button type="button" data-filtro-remito="${clave}" aria-pressed="${filtro === clave}">${texto} (${cuenta[clave]})</button>`)
+    .join("")}</nav>`;
+}
+
+/**
+ * La lista de remitos (el más nuevo arriba), según el filtro de los botones y lo escrito en el buscador (las dos cosas juntas),
+ * y el cartel de "no hay nada" que corresponda.
+ */
+export function htmlListaRemitos(detalles, { busqueda = "", abiertos = new Set(), hoy, filtro = "todos" } = {}) {
   if (!detalles.length) return `<p class="vacio">Todavía no hay remitos. Tocá “+ Cargar remito” cuando llegue un pedido.</p>`;
-  const visibles = [...detalles].reverse().filter((d) => coincideRemito(d, busqueda));
-  if (!visibles.length) return `<p class="vacio">No hay remitos que coincidan con la búsqueda.</p>`;
-  return `<ul class="lista remitos">${visibles.map((d) => htmlRemito(d, { abierto: abiertos.has(d.id), hoy })).join("")}</ul>`;
+  const buscados = [...detalles].reverse().filter((d) => coincideRemito(d, busqueda));
+  const visibles = hoy ? filtrarRemitos(buscados, filtro, hoy) : buscados;
+  if (visibles.length) return `<ul class="lista remitos">${visibles.map((d) => htmlRemito(d, { abierto: abiertos.has(d.id), hoy })).join("")}</ul>`;
+  if (String(busqueda).trim()) {
+    const enOtros = buscados.length;
+    return `<p class="vacio">No hay remitos que coincidan con la búsqueda${filtro === "todos" ? "" : ` entre los ${TEXTO_FILTRO[filtro]}`}.${
+      filtro !== "todos" && enOtros ? `<br><button type="button" class="enlace" data-filtro-remito="todos">Buscar en Todos (${enOtros})</button>` : ""}</p>`;
+  }
+  const sin = { pendientes: "No hay remitos pendientes de pago.", a_pagar: "No hay remitos por vencer.", vencido: "No hay remitos vencidos.", pagado: "Todavía no hay remitos pagados." };
+  return `<p class="vacio">${sin[filtro] ?? ""}${filtro !== "todos" ? `<br><button type="button" class="enlace" data-filtro-remito="todos">Ver todos (${detalles.length})</button>` : ""}</p>`;
 }
 
 /** Los totales de todos los remitos (no cambian con el buscador). */
-export function htmlTotalesRemitos(detalles) {
+export function htmlTotalesRemitos(detalles, { ocultos = 0 } = {}) {
   const r = resumenRemitos(detalles);
   return `
     <div class="deuda-totales" aria-label="Totales de remitos">
       <strong>${r.cantidad} ${r.cantidad === 1 ? "remito" : "remitos"}</strong>
+      ${ocultos > 0 ? `<small class="nota">Incluye también ${ocultos === 1 ? "el remito que no se ve" : `los ${ocultos} remitos que no se ven`} con este filtro.</small>` : ""}
       <div><span>Importe</span><b>${$(r.importe)}</b></div>
       <div><span>Pagado</span><b>${$(r.pago)}</b></div>
       <div><span>Excedente</span><b class="${r.excedente > 0 ? "verde" : ""}">${$(r.excedente)}</b></div>
@@ -120,14 +141,16 @@ export function htmlTotalesRemitos(detalles) {
  * La solapa entera. `busqueda` y `abiertos` (ids de remitos con el detalle desplegado) los guarda app.js.
  * La lista y los totales van en `data-vivo` para poder redibujarlos mientras se escribe sin tocar el buscador.
  */
-export function htmlDeuda({ deuda, detalles, busqueda = "", abiertos = new Set(), hoy }) {
+export function htmlDeuda({ deuda, detalles, busqueda = "", abiertos = new Set(), hoy, filtro = "pendientes" }) {
+  const visibles = hoy ? filtrarRemitos(detalles, filtro, hoy).length : detalles.length;
   return `
     <div class="deuda">
       ${htmlCabecera(deuda, detalles)}
       <h2 class="deuda-titulo">Detalle de remitos</h2>
+      ${hoy ? htmlFiltrosRemitos(detalles, filtro, hoy) : ""}
       <input id="buscar-remito" type="search" placeholder="Buscar por número, fecha o importe…" autocomplete="off" enterkeyhint="search" aria-label="Buscar remitos" value="${esc(busqueda)}">
-      <div data-vivo="remitos">${htmlListaRemitos(detalles, { busqueda, abiertos, hoy })}</div>
-      <div data-vivo="totales-remitos">${detalles.length ? htmlTotalesRemitos(detalles) : ""}</div>
+      <div data-vivo="remitos">${htmlListaRemitos(detalles, { busqueda, abiertos, hoy, filtro })}</div>
+      <div data-vivo="totales-remitos">${detalles.length ? htmlTotalesRemitos(detalles, { ocultos: detalles.length - visibles }) : ""}</div>
     </div>`;
 }
 

@@ -68,6 +68,7 @@ let errorDisp = null; // no es grave: si falla, lo demás sigue andando
 let deuda = null; // la deuda congelada con Copani ({ monto, fecha, ... }); null = todavía no se cargó
 let errorDeuda = null; // no es grave: si falla (reglas sin actualizar), los remitos igual se ven como gastos
 let busquedaRemitos = ""; // texto del buscador de remitos
+let filtroRemitos = "pendientes"; // botón de filtro de Deuda Copani: "pendientes" (A pagar + Vencidos, al abrir), "a_pagar", "vencido", "pagado" o "todos"
 const remitosAbiertos = new Set(); // remitos con el detalle de pagos desplegado
 let plan = {}; // lo que se piensa pagar hoy: { [idGasto]: { fuente, monto } }
 let planDia = hoyISO(); // día al que corresponde el plan (al cambiar el día se borra)
@@ -116,6 +117,7 @@ async function iniciar() {
     deuda = null;
     errorDeuda = null;
     busquedaRemitos = "";
+    filtroRemitos = "pendientes";
     remitosAbiertos.clear();
     escrito = {};
     puedeCambiarEmail = null;
@@ -1585,7 +1587,7 @@ function pintarDeuda() {
   let cursor = null;
   try { cursor = activo?.selectionStart ?? null; } catch { cursor = null; }
 
-  contenido.innerHTML = htmlDeuda({ deuda, detalles: remitosDe(unicos), busqueda: busquedaRemitos, abiertos: remitosAbiertos, hoy: hoyISO() });
+  contenido.innerHTML = htmlDeuda({ deuda, detalles: remitosDe(unicos), busqueda: busquedaRemitos, abiertos: remitosAbiertos, hoy: hoyISO(), filtro: filtroRemitos });
 
   if (enBuscador) {
     const campo = $("#buscar-remito");
@@ -1598,7 +1600,7 @@ function pintarDeuda() {
 function pintarListaRemitos() {
   const detalles = remitosDe(unicos);
   const lista = contenido.querySelector('[data-vivo="remitos"]');
-  if (lista) lista.innerHTML = htmlListaRemitos(detalles, { busqueda: busquedaRemitos, abiertos: remitosAbiertos, hoy: hoyISO() });
+  if (lista) lista.innerHTML = htmlListaRemitos(detalles, { busqueda: busquedaRemitos, abiertos: remitosAbiertos, hoy: hoyISO(), filtro: filtroRemitos });
 }
 
 const remitoPorId = (id) => unicos.find((g) => g.id === id && esRemito(g));
@@ -1632,6 +1634,11 @@ function actualizarVistaPago() {
 
 contenido.addEventListener("click", (ev) => {
   if (pestana !== "deuda") return;
+  const chip = ev.target.closest("[data-filtro-remito]");
+  if (chip) {
+    filtroRemitos = chip.dataset.filtroRemito;
+    return pintarDeuda();
+  }
   const boton = ev.target.closest("[data-deuda]");
   if (!boton) return;
   const id = boton.dataset.rid;

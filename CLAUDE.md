@@ -32,7 +32,8 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - Solapa "Deuda Copani": seguimiento de la deuda con el proveedor principal "Cabaña San Ignacio" (alias Copani): deuda congelada
   (monto + fecha, editable), remitos (Nro./fecha/importe) que también son gastos con vencimiento a 7 días y estado "A pagar", pagos
   que se reparten en cascada entre los remitos (del más antiguo al más reciente; el remanente baja la deuda y se anota en el remito más nuevo), detalle de remitos (Pagado verde / Pendiente naranja) y
-  reporte PDF ("Extraer reporte"). En la solapa Gastos los remitos de una misma fecha se ven como UN solo gasto, "Remitos Copani - fecha", que es la suma de
+  reporte PDF ("Extraer reporte"). La lista de remitos tiene botones de filtro (Pendientes = A pagar + Vencidos, que es lo que se ve al abrir; A pagar; Vencidos; Pagados; Todos)
+  además del buscador. En la solapa Gastos los remitos de una misma fecha se ven como UN solo gasto, "Remitos Copani - fecha", que es la suma de
   todos. Configuración → "Contacto Copani" (nombre + WhatsApp) y botón "Enviar a Contacto Copani": comparte el PDF por WhatsApp con el mensaje "Hola {nombre} te paso el
   reporte al día de hoy".
 - Notificaciones push a todos los usuarios: vencimientos del día (una vez por día, 8:05), pago registrado y cuenta saldada. Activas
@@ -145,6 +146,14 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   en un lector de PDF de celular. Descarga: igual que el Excel (`entregarArchivo`: Compartir en iPhone, descarga normal en el resto).
   (10) QUEDÓ FUERA (no se pidió): historial de cambios de la deuda, pagos a la deuda sin remito (se resuelve con "Cargar deuda"), forma de pago en el reporte de
   Disponibilidad y Pagos, y Excel de remitos. El selector "Cómo se pagó" arranca en "Sin definir" (no se supone Transferencia).
+  (13) FILTROS DE LA LISTA DE REMITOS (versión 1.5.0; `estadoDeRemito`, `filtrarRemitos`, `contarRemitos`, `FILTROS_REMITO` en `logica.js`; `htmlFiltrosRemitos` y `htmlListaRemitos` en
+  `vista-deuda.js`; estado `filtroRemitos` en `app.js`): pedido del dueño: "botones para filtrar: A Pagar, Vencidos, Pagados y Todos, y que por default se vean A Pagar o Vencidos según
+  fecha". Se agregó un quinto botón, "Pendientes" (= A pagar + Vencidos), que es el que está marcado al abrir (así el "por defecto" tiene un botón y se puede volver a él); cada botón
+  muestra su cantidad. Estado de un remito: "Pagado" si no tiene saldo; con saldo, "Vencido" si su vencimiento es anterior a hoy y "A pagar" si no (el día del vencimiento todavía es "A pagar";
+  un "A pagar" pasa solo a "Vencido" al día siguiente). La tarjeta del remito ahora muestra "Pagado" (verde) / "A pagar" (naranja) / "Vencido" (rojo) en vez de "Pagado" / "Pendiente", para
+  que coincida con los botones y con la solapa Gastos. El buscador y el filtro se COMBINAN; si lo buscado está en otro filtro se ofrece "Buscar en Todos (N)"; si un filtro está vacío lo
+  dice y ofrece "Ver todos". Los totales de abajo y el PDF siguen siendo de TODOS los remitos (los totales avisan cuántos no se ven). El filtro elegido se conserva al cambiar de solapa
+  y vuelve a "Pendientes" al cerrar sesión.
   (11) REMITOS UNIFICADOS EN GASTOS (versión 1.4.0; `agruparRemitos` en `logica.js`, sección "Remitos unificados en Gastos"): pedido del dueño ("unificá el gasto con el nombre
   'Remitos Copani - fecha' y que ese gasto sea la suma de todos los remitos de la misma fecha, si no la lista de gastos se hace muy grande"). Es SOLO UNA VISTA: en la base los
   remitos siguen siendo gastos sueltos; `mezclar()` (app.js) arma `gastos = agruparRemitos(unicos) + recurrentes` y por eso la lista de Gastos, los totales, la lupa, el

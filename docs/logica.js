@@ -949,6 +949,35 @@ export function ordenDePago(detalles, empezarPor = null) {
   return primero ? [primero, ...conSaldo.filter((d) => d !== primero)] : conSaldo;
 }
 
+/** Filtros de la lista de remitos (botones de Deuda Copani). "pendientes" = A pagar + Vencidos y es lo que se ve al abrir. */
+export const FILTROS_REMITO = ["pendientes", "a_pagar", "vencido", "pagado", "todos"];
+
+/** Estado de un remito para la lista: "pagado", "vencido" (con saldo y ya pasó su vencimiento) o "a_pagar" (con saldo y todavía en fecha). */
+export function estadoDeRemito(detalle, hoy) {
+  if (detalle.saldo === 0) return "pagado";
+  return detalle.vence < hoy ? "vencido" : "a_pagar";
+}
+
+/** Los remitos que muestra un filtro (en el mismo orden que vienen). */
+export function filtrarRemitos(detalles, filtro, hoy) {
+  if (filtro === "todos") return detalles;
+  return detalles.filter((d) => {
+    const estado = estadoDeRemito(d, hoy);
+    return filtro === "pendientes" ? estado !== "pagado" : estado === filtro;
+  });
+}
+
+/** Cuántos remitos hay en cada filtro (para los números de los botones). */
+export function contarRemitos(detalles, hoy) {
+  const cuenta = { pendientes: 0, a_pagar: 0, vencido: 0, pagado: 0, todos: detalles.length };
+  for (const d of detalles) {
+    const estado = estadoDeRemito(d, hoy);
+    cuenta[estado] += 1;
+    if (estado !== "pagado") cuenta.pendientes += 1;
+  }
+  return cuenta;
+}
+
 /** ¿El remito pasa lo escrito en el buscador? Todas las palabras tienen que estar (número, fecha o importe). */
 export function coincideRemito(detalle, texto) {
   const palabras = quitarTildes(String(texto ?? "").toLowerCase()).split(/\s+/).filter(Boolean);

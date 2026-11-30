@@ -378,3 +378,6 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 button.whatsapp { background: #1f7a4a; border-color: #1f7a4a; color: #fff; font-weight: 700; }
 .deuda-botones + .deuda-botones { margin-top: 8px; }
 #form-contacto .nota { margin-bottom: 10px; }
+.remito.estado-vencido { border-left-color: var(--vencido); }
+.deuda-totales small.nota { grid-column: 1 / -1; margin: 0; }
+.deuda .filtros { margin-bottom: 4px; }

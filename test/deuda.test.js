@@ -5,7 +5,7 @@ import {
   agregarPago, quitarPago, estadoEfectivo, gastosAPagar, totalesAPagar,
   sumarDias, esRemito, descripcionDeRemito, validarRemito, crearRemito, editarRemito, detalleRemito, remitosDe, resumenRemitos,
   pagosDeRemitos, ordenDePago, coincideRemito, validarPagoDeuda, repartirPago, validarDeuda, resumenDeuda,
-  eventoDePago, validarGasto, normalizarWhatsApp, mensajeReporteCopani, enlaceWhatsApp, validarContacto, agruparRemitos, coincideBusqueda, estadoEfectivo as estadoDe,
+  eventoDePago, validarGasto, estadoDeRemito, filtrarRemitos, contarRemitos, FILTROS_REMITO, normalizarWhatsApp, mensajeReporteCopani, enlaceWhatsApp, validarContacto, agruparRemitos, coincideBusqueda, estadoEfectivo as estadoDe,
 } from "../docs/logica.js";
 
 // Los datos del reporte de ejemplo del dueño (30/11/2026): 5 remitos, 7 pagos, deuda cargada el 14/11.
@@ -454,4 +454,42 @@ test("validarContacto: nombre y número juntos; los dos vacíos borran el contac
   assert.match(validarContacto({ nombre: "Carolina", whapp: "" }), /número de WhatsApp/);
   assert.match(validarContacto({ nombre: "Carolina", whapp: "123" }), /no parece válido/);
   assert.match(validarContacto({ nombre: "x".repeat(41), whapp: "11 2345-6789" }), /muy largo/);
+});
+
+// ---- Filtros de la lista de remitos ---------------------------------------------------------------
+
+test("estado de un remito para la lista: Pagado, A pagar (en fecha) o Vencido (con saldo y pasada su fecha)", () => {
+  orden = 0;
+  const pagado = remito("p", "1", "2026-11-01", 100, [{ fecha: "2026-11-02", monto: 100 }]);
+  const pendiente = remito("q", "2", "2026-11-10", 100); // vence el 17/11
+  const [dp, dq] = remitosDe([pagado, pendiente]);
+  assert.equal(estadoDeRemito(dp, "2026-12-31"), "pagado", "pagado es pagado aunque haya pasado la fecha");
+  assert.equal(estadoDeRemito(dq, "2026-11-16"), "a_pagar");
+  assert.equal(estadoDeRemito(dq, "2026-11-17"), "a_pagar", "el día del vencimiento todavía no está vencido");
+  assert.equal(estadoDeRemito(dq, "2026-11-18"), "vencido");
+  const parcial = remitosDe([remito("r", "3", "2026-11-10", 100, [{ fecha: "2026-11-11", monto: 40 }])])[0];
+  assert.equal(estadoDeRemito(parcial, "2026-11-30"), "vencido", "con saldo y vencido");
+});
+
+test("filtrarRemitos y contarRemitos: Pendientes = A pagar + Vencidos; Todos = todo", () => {
+  orden = 0;
+  const detalles = remitosDe([
+    remito("a", "1", "2026-11-01", 100, [{ fecha: "2026-11-02", monto: 100 }]), // pagado
+    remito("b", "2", "2026-11-05", 100), // vence 12/11: vencido al 15/11
+    remito("c", "3", "2026-11-12", 100), // vence 19/11: a pagar al 15/11
+    remito("d", "4", "2026-11-14", 100), // vence 21/11: a pagar
+    remito("e", "5", "2026-11-03", 100), // vence 10/11: vencido
+  ]);
+  const nros = (f) => filtrarRemitos(detalles, f, "2026-11-15").map((d) => d.nro).sort().join();
+  assert.equal(nros("pendientes"), "2,3,4,5");
+  assert.equal(nros("a_pagar"), "3,4");
+  assert.equal(nros("vencido"), "2,5");
+  assert.equal(nros("pagado"), "1");
+  assert.equal(nros("todos"), "1,2,3,4,5");
+  assert.deepEqual(contarRemitos(detalles, "2026-11-15"), { pendientes: 4, a_pagar: 2, vencido: 2, pagado: 1, todos: 5 });
+  assert.deepEqual(contarRemitos([], "2026-11-15"), { pendientes: 0, a_pagar: 0, vencido: 0, pagado: 0, todos: 0 });
+  assert.deepEqual(FILTROS_REMITO, ["pendientes", "a_pagar", "vencido", "pagado", "todos"]);
+  // con el paso de los días un "A pagar" pasa a "Vencido" solo
+  assert.equal(filtrarRemitos(detalles, "a_pagar", "2026-11-20").map((d) => d.nro).join(), "4");
+  assert.equal(contarRemitos(detalles, "2026-11-30").a_pagar, 0);
 });

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { htmlConfirmarPagos, htmlDisponibilidad, partesVivas, conPuntos } from "../docs/vista-disponibilidad.js";
 import { htmlConfig, htmlContacto, htmlEstadoVersion, htmlNotificaciones, textoVistaWhapp } from "../docs/vista-config.js";
 import { agregarPago, crearRemito, gastosAPagar, hoyISO, pagosDelPlan, remitosDe } from "../docs/logica.js";
-import { htmlDeuda, htmlFormDeuda, htmlFormPago, htmlFormRemito, htmlListaRemitos, htmlTotalesRemitos, textoVistaMonto, htmlVistaPago } from "../docs/vista-deuda.js";
+import { htmlDeuda, htmlFormDeuda, htmlFormPago, htmlFormRemito, htmlListaRemitos, htmlFiltrosRemitos, htmlTotalesRemitos, textoVistaMonto, htmlVistaPago } from "../docs/vista-deuda.js";
 
 const HOY = "2026-12-10";
 const g = (id, descripcion, monto, fechaPago, extra = {}) => ({ id, descripcion, monto, fechaPago, estado: "a_pagar", pagos: [], ...extra });
@@ -167,12 +167,14 @@ test("Deuda Copani: sin deuda cargada muestra '—' y el pedido de cargarla; sin
   assert.ok(!html.includes("deuda-totales"));
 });
 
-test("Deuda Copani: cada remito muestra Pagado (verde) o Pendiente (naranja), sus cifras y escapa lo que escribe la gente", () => {
+test("Deuda Copani: cada remito muestra Pagado (verde), A pagar (naranja) o Vencido (rojo), sus cifras y escapa lo que escribe la gente", () => {
   const html = htmlListaRemitos(REMITOS, { hoy: "2026-11-30" });
   assert.ok(!html.includes("<img") && !html.includes('onerror="alert'), "el número de remito no se interpreta como HTML");
   assert.ok(html.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
   assert.equal((html.match(/badge estado-pagado/g) ?? []).length, 1, "el 195 está pagado (con excedente)");
-  assert.equal((html.match(/badge estado-a_pagar/g) ?? []).length, 2, "los otros dos, pendientes");
+  assert.equal((html.match(/badge estado-vencido/g) ?? []).length, 2, "los otros dos, pendientes y ya vencidos (vencían el 09/11 y el 21/11)");
+  assert.ok(html.includes(">Vencido<") && html.includes(">Pagado<"));
+  assert.equal((htmlListaRemitos(REMITOS, { hoy: "2026-11-15" }).match(/badge estado-a_pagar/g) ?? []).length, 1, "el 207 todavía no vence el 15/11: A pagar");
   assert.ok(html.indexOf("Remito 207") < html.indexOf("Remito 195"), "el más nuevo primero");
   assert.ok(html.includes("$ 45.700,00") && html.includes("$ 98.640,00") && html.includes("vence 21/11/2026"));
   assert.ok(html.includes("Venció hace 9 días") && html.includes("Detalle (1)"));
@@ -262,4 +264,42 @@ test("Configuración: sección 'Contacto Copani' con nombre y WhatsApp, en la nu
 test("Deuda Copani: el botón 'Enviar a Contacto Copani' está junto a 'Extraer reporte'", () => {
   const html = htmlDeuda({ deuda: DEUDA, detalles: REMITOS, hoy: "2026-11-30" });
   assert.ok(html.includes('data-deuda="enviar-reporte"') && html.includes("Enviar a Contacto Copani") && html.includes('data-deuda="reporte"'));
+});
+
+test("Deuda Copani: botones de filtro (Pendientes, A pagar, Vencidos, Pagados, Todos) con su cantidad; por defecto se ven los pendientes", () => {
+  // Al 15/11: el remito del nombre raro (venció el 09/11) está Vencido; el 207 (vence el 21/11) está A pagar; el 195 está Pagado.
+  const hoy = "2026-11-15";
+  const chips = htmlFiltrosRemitos(REMITOS, "pendientes", hoy);
+  for (const [clave, texto, n] of [["pendientes", "Pendientes", 2], ["a_pagar", "A pagar", 1], ["vencido", "Vencidos", 1], ["pagado", "Pagados", 1], ["todos", "Todos", 3]]) {
+    assert.ok(chips.includes(`data-filtro-remito="${clave}" aria-pressed="${clave === "pendientes"}">${texto} (${n})</button>`), `${texto} (${n})`);
+  }
+  const inicial = htmlDeuda({ deuda: DEUDA, detalles: REMITOS, hoy });
+  assert.ok(inicial.includes('aria-pressed="true">Pendientes (2)'), "por defecto: Pendientes");
+  assert.ok(inicial.includes("Remito 207") && inicial.includes("&lt;img src=x") && !inicial.includes("Remito 195"), "se ven los que hay que pagar (A pagar y Vencidos) y no los pagados");
+  const lista = (filtro, busqueda = "") => htmlListaRemitos(REMITOS, { hoy, filtro, busqueda });
+  assert.ok(lista("a_pagar").includes("Remito 207") && !lista("a_pagar").includes("&lt;img") && !lista("a_pagar").includes("Remito 195"));
+  assert.ok(lista("vencido").includes("&lt;img") && !lista("vencido").includes("Remito 207"));
+  assert.ok(lista("pagado").includes("Remito 195") && !lista("pagado").includes("Remito 207"));
+  assert.ok(["Remito 195", "Remito 207", "&lt;img"].every((t) => lista("todos").includes(t)));
+  // mismo orden de siempre: el más nuevo arriba
+  assert.ok(lista("pendientes").indexOf("Remito 207") < lista("pendientes").indexOf("&lt;img"));
+  // el buscador se combina con el filtro
+  assert.ok(lista("pendientes", "207").includes("Remito 207") && !lista("pendientes", "207").includes("&lt;img"));
+  assert.ok(lista("pendientes", "195").includes("No hay remitos que coincidan con la búsqueda entre los pendientes de pago.") && lista("pendientes", "195").includes("Buscar en Todos (1)"), "si lo buscado está en otro filtro lo ofrece");
+  assert.ok(!lista("todos", "zzz").includes("Buscar en Todos"));
+});
+
+test("Deuda Copani: carteles cuando un filtro no tiene remitos, y los totales avisan que incluyen los que no se ven", () => {
+  const pagados = REMITOS.filter((d) => d.estado === "pagado");
+  assert.ok(htmlListaRemitos(pagados, { hoy: "2026-11-30", filtro: "pendientes" }).includes("No hay remitos pendientes de pago.") && htmlListaRemitos(pagados, { hoy: "2026-11-30", filtro: "pendientes" }).includes("Ver todos (1)"));
+  assert.ok(htmlListaRemitos(REMITOS, { hoy: "2026-11-30", filtro: "a_pagar" }).includes("No hay remitos por vencer."));
+  assert.ok(htmlListaRemitos(pagados, { hoy: "2026-11-30", filtro: "vencido" }).includes("No hay remitos vencidos."));
+  assert.ok(htmlListaRemitos(REMITOS.filter((d) => d.estado !== "pagado"), { hoy: "2026-11-30", filtro: "pagado" }).includes("Todavía no hay remitos pagados."));
+  assert.ok(!htmlListaRemitos(pagados, { hoy: "2026-11-30", filtro: "todos" }).includes("No hay remitos"), "Todos siempre muestra la lista");
+  const tot = htmlTotalesRemitos(REMITOS, { ocultos: 1 });
+  assert.ok(tot.includes("3 remitos") && tot.includes("Incluye también el remito que no se ve con este filtro."));
+  assert.ok(htmlTotalesRemitos(REMITOS, { ocultos: 2 }).includes("los 2 remitos que no se ven"));
+  assert.ok(!htmlTotalesRemitos(REMITOS).includes("Incluye también"));
+  const html = htmlDeuda({ deuda: DEUDA, detalles: REMITOS, hoy: "2026-11-30" }); // por defecto Pendientes: el 195 pagado no se ve
+  assert.ok(html.includes("Incluye también el remito que no se ve con este filtro."));
 });
