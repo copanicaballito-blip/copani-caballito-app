@@ -9,11 +9,11 @@ import {
   parseMonto, validarGasto, validarPago, venceHoy,
   FUENTES, gastosAPagar, fuentePorDefecto, sugerirPlan, limpiarPlan, errorDelPlan, pagosDelPlan,
   disponibleDespuesDePagar, resumenPlan, parseDisponible, disponiblesDe, eventoDePago, montoAlMarcarPagado,
-  esRemito, remitosDe, crearRemito, editarRemito, validarRemito, validarPagoRemito, pagoDeRemito, validarDeuda, etiquetaComoSePago,
+  esRemito, remitosDe, crearRemito, editarRemito, validarRemito, validarPagoDeuda, repartirPago, validarDeuda, etiquetaComoSePago,
   formatoPesosCentavos, sumarDias, DIAS_VENCIMIENTO_REMITO, numeroConComa,
 } from "./logica.js";
 import {
-  htmlDeuda, htmlListaRemitos, htmlTotalesRemitos, htmlFormDeuda, htmlFormRemito, htmlFormPago, textoVistaMonto, textoVistaPago,
+  htmlDeuda, htmlListaRemitos, htmlTotalesRemitos, htmlFormDeuda, htmlFormRemito, htmlFormPago, textoVistaMonto, htmlVistaPago,
 } from "./vista-deuda.js";
 import { htmlDisponibilidad, htmlConfirmarPagos, partesVivas, conPuntos } from "./vista-disponibilidad.js";
 import { htmlConfig, htmlEstadoVersion, htmlNotificaciones } from "./vista-config.js";
@@ -1516,13 +1516,11 @@ function abrirDeuda(tipo, id = null) {
   if (tipo === "pago") actualizarVistaPago();
 }
 
-/** Lo que dice debajo del monto del pago: a qué remito se aplica, cuánto sobra y cuánto baja la deuda. */
+/** Lo que dice debajo del monto del pago: cómo se reparte entre los remitos y cuánto baja la deuda. */
 function actualizarVistaPago() {
   const f = $("#form-pago-remito");
   if (!f) return;
-  const detalle = remitosDe(gastos).find((d) => d.id === f.remito.value);
-  const monto = parseMonto(f.monto.value);
-  $("#vista-pago").textContent = detalle ? textoVistaPago(detalle, monto) : "";
+  $("#vista-pago").innerHTML = htmlVistaPago(remitosDe(gastos), parseMonto(f.monto.value), f.empezar.value || null);
 }
 
 contenido.addEventListener("click", (ev) => {
@@ -1577,7 +1575,7 @@ dlgDeuda.addEventListener("input", (ev) => {
   if (t.form?.id === "form-pago-remito") actualizarVistaPago();
 });
 dlgDeuda.addEventListener("change", (ev) => {
-  if (ev.target.name === "remito") actualizarVistaPago();
+  if (ev.target.name === "empezar") actualizarVistaPago();
 });
 
 dlgDeuda.addEventListener("submit", (ev) => {
@@ -1585,7 +1583,7 @@ dlgDeuda.addEventListener("submit", (ev) => {
   const f = ev.target;
   if (f.id === "form-deuda") return guardarDeudaCongelada(f);
   if (f.id === "form-remito") return guardarRemito(f);
-  if (f.id === "form-pago-remito") return guardarPagoDeRemito(f);
+  if (f.id === "form-pago-remito") return guardarPagoDeuda(f);
 });
 
 function guardarDeudaCongelada(f) {
@@ -1623,25 +1621,24 @@ function guardarRemito(f) {
   dlgDeuda.close();
 }
 
-function guardarPagoDeRemito(f) {
-  const g = remitoPorId(f.remito.value);
-  if (!g) {
-    $("#error-pago-remito").textContent = "No se encontró ese remito. Cerrá este cuadro y volvé a elegirlo.";
-    return;
-  }
+function guardarPagoDeuda(f) {
+  const detalles = remitosDe(gastos);
+  const empezarPor = f.empezar.value || null;
   const pago = { monto: parseMonto(f.monto.value), fecha: f.fecha.value, forma: f.forma.value, nota: f.nota.value };
-  const error = validarPagoRemito(g, pago);
+  const error = validarPagoDeuda(pago, detalles, empezarPor);
   if (error) {
     $("#error-pago-remito").textContent = error;
     return;
   }
-  // Todo se calcula antes de guardar: al guardar, la pantalla se redibuja con el remito ya cambiado.
-  const r = pagoDeRemito(g, pago);
-  registrarPago(g, pago.monto, r.saldo, saldoDe(g));
-  guardar(r.gasto);
+  // Todo se calcula antes de guardar: al guardar, la pantalla se redibuja con los remitos ya cambiados.
+  const r = repartirPago(detalles, pago, empezarPor);
+  for (const p of r.partes) registrarPago(p.antes, p.parte, p.saldo, p.saldoAntes); // un aviso por remito tocado
+  datos.guardarVarios(r.partes.map((p) => p.gasto)).catch(falloAlGuardar); // todos los remitos juntos, o ninguno
   dlgDeuda.close();
+  const nros = r.partes.map((p) => p.nro);
+  const cuales = nros.length > 1 ? `los remitos ${nros.slice(0, -1).join(", ")} y ${nros.at(-1)}` : `el remito ${nros[0]}`;
   const sobra = r.excedente > 0 ? ` Sobraron ${formatoPesosCentavos(r.excedente)}: se descuentan de la deuda.` : "";
-  aviso(`Pago de ${formatoPesosCentavos(pago.monto)} cargado al remito ${g.remito}.${sobra}`);
+  aviso(`Pago de ${formatoPesosCentavos(pago.monto)} cargado a ${cuales}.${sobra}`);
 }
 
 /** "Extraer reporte": arma el PDF con lo que hay en este momento (deuda, remitos y pagos) y lo descarga o lo comparte. */

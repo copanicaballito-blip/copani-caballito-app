@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { htmlConfirmarPagos, htmlDisponibilidad, partesVivas, conPuntos } from "../docs/vista-disponibilidad.js";
 import { htmlConfig, htmlEstadoVersion, htmlNotificaciones } from "../docs/vista-config.js";
 import { agregarPago, crearRemito, gastosAPagar, hoyISO, pagosDelPlan, remitosDe } from "../docs/logica.js";
-import { htmlDeuda, htmlFormDeuda, htmlFormPago, htmlFormRemito, htmlListaRemitos, htmlTotalesRemitos, textoVistaMonto, textoVistaPago } from "../docs/vista-deuda.js";
+import { htmlDeuda, htmlFormDeuda, htmlFormPago, htmlFormRemito, htmlListaRemitos, htmlTotalesRemitos, textoVistaMonto, htmlVistaPago } from "../docs/vista-deuda.js";
 
 const HOY = "2026-12-10";
 const g = (id, descripcion, monto, fechaPago, extra = {}) => ({ id, descripcion, monto, fechaPago, estado: "a_pagar", pagos: [], ...extra });
@@ -206,22 +206,37 @@ test("Deuda Copani: formularios (deuda, remito nuevo y editado, pago)", () => {
   const feNA = htmlFormRemito({ detalle: { ...REMITOS[1], nro: "N/A" }, hoy: "2026-11-30" });
   assert.ok(feNA.includes('name="nro" maxlength="20" autocomplete="off" placeholder="Ej. 189 (vacío = N/A)" value=""'), "N/A se muestra como vacío");
   const fp = htmlFormPago({ detalles: REMITOS, hoy: "2026-11-30" });
-  assert.ok(/<option value="ccc" selected>Remito 207 · 14\/11 · saldo \$ 98\.640,00/.test(fp), "por defecto el más reciente con saldo");
-  assert.ok(fp.includes("Transferencia") && fp.includes("Efectivo") && fp.includes("Cheque") && fp.includes('name="nota"'));
-  assert.ok(/<option value="bb">Remito 195 · 03\/11 · pagado/.test(fp));
+  assert.ok(fp.includes("Automático: el más reciente") && !/<option value="[^"]*" selected>/.test(fp), "por defecto es automático (no se elige un remito)");
+  assert.ok(/<option value="ccc">Remito 207 · 14\/11 · saldo \$ 98\.640,00/.test(fp), "'Empezar por' lista los remitos con saldo");
+  assert.ok(!fp.includes('value="bb"'), "y no los que ya están pagados");
+  assert.ok(fp.includes("Transferencia") && fp.includes("Efectivo") && fp.includes("Cheque") && fp.includes('name="nota"') && fp.includes('name="empezar"'));
+  assert.ok(fp.includes("sigue con el siguiente") && fp.includes('id="vista-pago"'));
   assert.ok(/<option value="a" selected>/.test(htmlFormPago({ detalles: REMITOS, idSel: "a", hoy: "2026-11-30" })), "con '+ Pago' queda elegido ese remito");
+  assert.ok(/<option value="bb" selected>Remito 195 · 03\/11 · pagado/.test(htmlFormPago({ detalles: REMITOS, idSel: "bb", hoy: "2026-11-30" })));
 });
 
-test("Deuda Copani: lo que se lee de un monto escrito y cómo se explica un pago", () => {
+test("Deuda Copani: lo que se lee de un monto escrito", () => {
   assert.equal(textoVistaMonto(""), "");
   assert.equal(textoVistaMonto("37912714.47"), "Se carga como $ 37.912.714,47");
   assert.equal(textoVistaMonto("1.500"), "Se carga como $ 1.500,00");
   assert.match(textoVistaMonto("abc"), /No se entiende el monto/);
-  const [a, b, c] = REMITOS;
-  assert.equal(textoVistaPago(c, null), "Escribí el monto para ver cómo se aplica.");
-  assert.equal(textoVistaPago(c, 98640), "Se aplican $ 98.640,00 al remito 207: queda pagado.");
-  assert.equal(textoVistaPago(c, 40000), "Se aplican $ 40.000,00 al remito 207 y le quedan $ 58.640,00 de saldo.");
-  assert.equal(textoVistaPago(c, 100000), "Se aplican $ 98.640,00 al remito 207: queda pagado. Sobran $ 1.360,00: se descuentan de la deuda congelada.");
-  assert.equal(textoVistaPago(b, 1000), "El remito 195 ya está pagado: los $ 1.000,00 se descuentan de la deuda congelada.");
-  assert.ok(a.nro === MALO);
+});
+
+test("Deuda Copani: la vista previa del pago muestra cómo se reparte entre los remitos y cuánto baja la deuda", () => {
+  const [a, b, c] = REMITOS; // c = 207 (el más reciente, saldo 98.640), a = el de nombre raro (saldo 577.271,20), b = 195 (pagado)
+  const texto = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  assert.match(htmlVistaPago(REMITOS, null), /Escribí el monto para ver cómo se reparte/);
+  assert.match(htmlVistaPago(REMITOS, 0), /Escribí el monto/);
+  const parcial = texto(htmlVistaPago(REMITOS, 40000));
+  assert.ok(parcial.includes("Remito 207 $ 40.000,00 le quedan $ 58.640,00 de saldo") && !parcial.includes("Deuda congelada"), parcial);
+  const dos = texto(htmlVistaPago(REMITOS, 100000));
+  assert.ok(dos.includes("Remito 207 $ 98.640,00 queda pagado") && dos.includes("$ 1.360,00 le quedan $ 575.911,20 de saldo"), "pasa al siguiente: " + dos);
+  const todo = texto(htmlVistaPago(REMITOS, 700000));
+  assert.ok(todo.includes("Remito 207 $ 98.640,00 queda pagado") && todo.includes("$ 577.271,20 queda pagado") && todo.includes("Deuda congelada − $ 24.088,80 lo que sobra después de saldar los remitos"), todo);
+  const sola = texto(htmlVistaPago([b], 1000));
+  assert.ok(sola.includes("Deuda congelada − $ 1.000,00 no hay remitos pendientes: todo baja la deuda") && !sola.includes("Remito 195"), sola);
+  assert.ok(texto(htmlVistaPago(REMITOS, 50, "a")).startsWith("El pago se reparte así: Remito"), "con 'Empezar por'");
+  assert.ok(texto(htmlVistaPago(REMITOS, 50, "a")).includes("Remito <img") === false);
+  assert.ok(!htmlVistaPago(REMITOS, 100000).includes("<img"), "el número de remito se escapa");
+  assert.ok(a.nro === MALO && c.nro === "207");
 });

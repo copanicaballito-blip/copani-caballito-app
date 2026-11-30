@@ -6,8 +6,8 @@
 //     sobra baja la deuda congelada. Cada remito también aparece en Gastos, con vencimiento a los 7 días y estado "A pagar".
 //  3. Detalle de remitos (Pagado en verde / Pendiente en naranja), con buscador, y los totales al pie.
 import {
-  COMO_SE_PAGO, ETIQUETAS_COMO_SE_PAGO, aCentavos, coincideRemito, esMonto, etiquetaComoSePago, formatoFecha, formatoPesosCentavos,
-  numeroConComa, parseMonto, remitoParaPagar, resumenDeuda, resumenRemitos, textoVencimiento,
+  COMO_SE_PAGO, ETIQUETAS_COMO_SE_PAGO, coincideRemito, esMonto, etiquetaComoSePago, formatoFecha, formatoPesosCentavos,
+  numeroConComa, parseMonto, repartirPago, resumenDeuda, resumenRemitos, textoVencimiento,
 } from "./logica.js";
 
 const esc = (texto) =>
@@ -184,39 +184,50 @@ export function htmlFormRemito({ detalle = null, hoy }) {
     </form>`;
 }
 
-/** Lo que pasa con un pago, escrito en palabras (se muestra mientras se escribe el monto). */
-export function textoVistaPago(detalle, monto) {
-  if (!esMonto(monto) || monto <= 0) return "Escribí el monto para ver cómo se aplica.";
-  const aplicado = Math.min(monto, detalle.saldo);
-  const sobra = aCentavos(monto - aplicado);
-  const queda = aCentavos(detalle.saldo - aplicado);
-  if (detalle.saldo === 0) return `El remito ${detalle.nro} ya está pagado: los ${$(monto)} se descuentan de la deuda congelada.`;
-  const alRemito = `Se aplican ${$(aplicado)} al remito ${detalle.nro}${queda > 0 ? ` y le quedan ${$(queda)} de saldo.` : ": queda pagado."}`;
-  return sobra > 0 ? `${alRemito} Sobran ${$(sobra)}: se descuentan de la deuda congelada.` : alRemito;
+/**
+ * Cómo se reparte un pago entre los remitos (HTML; se muestra debajo del monto mientras se escribe): cada remito que se cubre,
+ * lo que le queda y, al final, lo que sobra y baja la deuda congelada.
+ */
+export function htmlVistaPago(detalles, monto, empezarPor = null) {
+  if (!esMonto(monto) || monto <= 0) return `<p class="nota">Escribí el monto para ver cómo se reparte entre los remitos.</p>`;
+  const r = repartirPago(detalles, { monto, fecha: "2000-01-01" }, empezarPor); // la fecha no importa para la vista previa
+  if (!r.partes.length) return `<p class="nota">No hay ningún remito al que aplicar el pago.</p>`;
+  const lineas = r.partes
+    .filter((p) => p.aplicado > 0)
+    .map((p) => `<li><span>Remito ${esc(p.nro)}</span><b>${$(p.aplicado)}</b><small>${p.saldo > 0 ? `le quedan ${$(p.saldo)} de saldo` : "queda pagado"}</small></li>`);
+  if (r.excedente > 0) {
+    lineas.push(`<li class="verde"><span>Deuda congelada</span><b>− ${$(r.excedente)}</b><small>${r.aplicado > 0 ? "lo que sobra después de saldar los remitos" : "no hay remitos pendientes: todo baja la deuda"}</small></li>`);
+  }
+  return `<p class="nota">El pago se reparte así:</p><ul class="reparto">${lineas.join("")}</ul>`;
 }
 
-/** "Cargar pago": a qué remito (por defecto el más reciente con saldo), fecha, monto, cómo se pagó y una nota. */
+/**
+ * "Cargar pago": fecha, monto, cómo se pagó y una nota. El pago se reparte solo entre los remitos pendientes (del más reciente al
+ * más antiguo); con "Empezar por" se puede elegir con cuál arrancar (el "+ Pago" de cada remito lo deja elegido).
+ */
 export function htmlFormPago({ detalles, idSel = null, hoy }) {
-  const elegido = detalles.find((d) => d.id === idSel) ?? remitoParaPagar(detalles);
-  const opciones = [...detalles].reverse().map((d) => `
-    <option value="${esc(d.id)}"${d.id === elegido?.id ? " selected" : ""}>${esc(`Remito ${d.nro} · ${formatoFecha(d.fecha).slice(0, 5)} · ${d.saldo > 0 ? `saldo ${$(d.saldo)}` : "pagado"}`)}</option>`).join("");
+  const opciones = [...detalles].reverse()
+    .filter((d) => d.saldo > 0 || d.id === idSel)
+    .map((d) => `
+      <option value="${esc(d.id)}"${d.id === idSel ? " selected" : ""}>${esc(`Remito ${d.nro} · ${formatoFecha(d.fecha).slice(0, 5)} · ${d.saldo > 0 ? `saldo ${$(d.saldo)}` : "pagado"}`)}</option>`).join("");
   return `
     <form id="form-pago-remito" novalidate>
       <h2>Cargar pago</h2>
-      <label>Remito
-        <select name="remito" data-vista="remito">${opciones}</select>
-      </label>
+      <p class="nota">El pago cubre cada remito completo y, si sobra, sigue con el siguiente (del más reciente al más antiguo). Cuando no queda ningún remito pendiente, lo que sobra baja la deuda congelada.</p>
       <label>Fecha del pago
         <input name="fecha" type="date" value="${esc(hoy)}" required>
       </label>
       ${campoMonto("monto", "", "Monto del pago ($)", "Ej. 98.640,00")}
+      <div id="vista-pago" class="vista-pago" aria-live="polite">${htmlVistaPago(detalles, null, idSel)}</div>
+      <label>Empezar por
+        <select name="empezar"><option value="">Automático: el más reciente</option>${opciones}</select>
+      </label>
       <label>Cómo se pagó
         <select name="forma"><option value="">Sin definir</option>${COMO_SE_PAGO.map((k) => `<option value="${k}">${esc(ETIQUETAS_COMO_SE_PAGO[k])}</option>`).join("")}</select>
       </label>
       <label>Nota (opcional)
         <input name="nota" maxlength="120" autocomplete="off" placeholder="Ej. Informado a Carolina 15/11">
       </label>
-      <p class="nota" id="vista-pago" aria-live="polite">${esc(elegido ? textoVistaPago(elegido, null) : "")}</p>
       <p class="error" id="error-pago-remito" role="alert"></p>
       <div class="acciones">
         <button type="button" data-deuda="cancelar">Cancelar</button>

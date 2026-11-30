@@ -80,12 +80,12 @@ Tercera solapa (abajo): seguimiento de la deuda con el proveedor principal, Caba
 - **Deuda con Copani** (arriba, grande): el monto de la deuda congelada, con la fecha a la que corresponde ("Cargada al 14/11/2026").
 - **Cargar deuda:** un campo editable con el monto total y otro con la fecha. Reemplaza el monto anterior. Cargala como figura en el último resumen que te pasaron.
 - **Cargar remito:** número, fecha e importe (con centavos). Cada remito **también aparece en Gastos**, con vencimiento **7 días después de la fecha del remito** y estado **A pagar**.
-- **Cargar pago:** a qué remito (por defecto el **más reciente con saldo**; también hay un **+ Pago** en cada remito), fecha, monto, cómo se pagó (Efectivo, Transferencia, Cheque, Otro) y una nota. Si el pago es **mayor** que lo que faltaba del remito, la diferencia (**excedente**) **se descuenta de la deuda congelada**. Mientras escribís, la pantalla explica cómo se aplica.
+- **Cargar pago:** fecha, monto, cómo se pagó (Efectivo, Transferencia, Cheque, Otro) y una nota. El pago **se reparte entre los remitos**: cubre cada uno **completo**, del **más reciente al más antiguo**, y lo que sobra pasa al siguiente. **Recién cuando no queda ningún remito pendiente**, el remanente (excedente) **se descuenta de la deuda congelada**. Mientras escribís el monto, la pantalla muestra cómo se reparte. Con **Empezar por** se puede arrancar por otro remito (el **+ Pago** de cada remito lo deja elegido).
 - **Detalle de remitos:** cada remito figura **Pagado** (verde) o **Pendiente** (naranja), con importe, pago, excedente y saldo; **Detalle** muestra sus pagos (con **Quitar**), y también se puede **Editar** o **Eliminar** (sale también de Gastos). Hay un buscador y los totales al pie.
 - **Extraer reporte:** descarga un **PDF** con la deuda, los remitos y el detalle de pagos (en iPhone se abre *Compartir* para guardarlo en Archivos).
 
 Los pagos de un remito son los pagos parciales de su gasto: también cuentan en *Disponibilidad y Pagos* y generan los avisos de pago.
-Los **excedentes** solo bajan la deuda si el pago tiene fecha igual o posterior a la de la deuda cargada (los anteriores ya estaban incluidos en el monto que se cargó).
+Los **excedentes** (lo que sobra después de saldar todos los remitos) solo bajan la deuda si el pago tiene fecha igual o posterior a la de la deuda cargada (los anteriores ya estaban incluidos en el monto que se cargó).
 Desde esta versión los montos de toda la app admiten **centavos** (por ejemplo `1.077.271,20`).
 
 ## Configuración (engranaje)

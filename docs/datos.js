@@ -103,6 +103,12 @@ async function crearNube() {
       await fs.setDoc(ref, limpio(datos));
       return ref.id;
     },
+    /** Guarda varios gastos juntos: se guardan todos o ninguno (un pago repartido entre varios remitos). */
+    async guardarVarios(lista) {
+      const lote = fs.writeBatch(db);
+      for (const { id, ...datos } of lista) lote.set(fs.doc(db, "gastos", id), limpio(datos));
+      await lote.commit();
+    },
     borrar(id) {
       return fs.deleteDoc(fs.doc(db, "gastos", id));
     },
@@ -283,6 +289,11 @@ function crearDemo() {
       gastos = [...gastos.filter((g) => g.id !== idFinal), { id: idFinal, ...datos }];
       cambiaron();
       return idFinal;
+    },
+    async guardarVarios(lista) {
+      const ids = new Set(lista.map((g) => g.id));
+      gastos = [...gastos.filter((g) => !ids.has(g.id)), ...lista.map(({ id, ...datos }) => ({ id, ...copia(datos) }))];
+      cambiaron();
     },
     async borrar(id) {
       gastos = gastos.filter((g) => g.id !== id);

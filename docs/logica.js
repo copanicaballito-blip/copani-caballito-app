@@ -776,9 +776,10 @@ export function validarPago(gasto, pago) {
 //     `remito` (el número, "N/A" si no tiene) y `fechaRemito`. Así aparece en Gastos con su vencimiento (7 días después
 //     de la fecha del remito, estado "A pagar") y todo lo demás (Disponibilidad y Pagos, avisos, Excel) lo trata como
 //     cualquier gasto. Los pagos del remito son los pagos parciales del gasto, con "cómo se pagó" y una nota.
-// REGLA DE LOS PAGOS: un pago descuenta el remito; si es MÁS que lo que faltaba, la diferencia (el "excedente") baja la
-// deuda congelada. Solo cuentan los excedentes de pagos con fecha igual o posterior a la de la deuda cargada: los
-// anteriores ya están dentro del monto que se cargó.
+// REGLA DE LOS PAGOS: un pago se REPARTE entre los remitos, del más reciente al más antiguo, cubriendo cada uno completo
+// (`repartirPago`); recién cuando no queda ninguno con saldo, lo que sobra (el "excedente") baja la deuda congelada.
+// Solo cuentan los excedentes de pagos con fecha igual o posterior a la de la deuda cargada: los anteriores ya están
+// dentro del monto que se cargó.
 
 export const PROVEEDOR_COPANI = "Copani";
 export const DIAS_VENCIMIENTO_REMITO = 7;
@@ -936,10 +937,14 @@ export function pagosDeRemitos(detalles) {
   return filas;
 }
 
-/** El remito al que va un pago si no se elige otro: el más reciente que todavía tiene saldo (si no hay, el más reciente). */
-export function remitoParaPagar(detalles) {
-  const orden = [...detalles].sort(porAntiguedad);
-  return [...orden].reverse().find((d) => d.saldo > 0) ?? orden.at(-1) ?? null;
+/**
+ * Los remitos en el orden en que reciben un pago: primero el elegido (si todavía tiene saldo) y después los demás con saldo,
+ * del más reciente al más antiguo. Sin elegir ninguno, es simplemente del más reciente al más antiguo.
+ */
+export function ordenDePago(detalles, empezarPor = null) {
+  const conSaldo = [...detalles].sort(porAntiguedad).reverse().filter((d) => d.saldo > 0);
+  const primero = conSaldo.find((d) => d.id === empezarPor);
+  return primero ? [primero, ...conSaldo.filter((d) => d !== primero)] : conSaldo;
 }
 
 /** ¿El remito pasa lo escrito en el buscador? Todas las palabras tienen que estar (número, fecha o importe). */
@@ -960,29 +965,66 @@ function quitarTildes(texto) {
   return texto.normalize("NFD").replace(/[̀-ͯ]/g, "");
 }
 
-/** Mensaje de error en español si el pago no se puede cargar a ese remito, o null. */
-export function validarPagoRemito(gasto, { monto, fecha, forma, nota }) {
+/** Si ya no queda ningún remito con saldo, el pago es todo excedente: va al elegido o al más reciente (nunca a uno marcado "Pagado" a mano). */
+function destinoDelExcedente(detalles, empezarPor) {
+  const aptos = [...detalles].sort(porAntiguedad).reverse().filter((d) => d.manual === 0);
+  return aptos.find((d) => d.id === empezarPor) ?? aptos[0] ?? null;
+}
+
+/** Mensaje de error en español si el pago no se puede cargar, o null. `detalles` son los remitos (remitosDe). */
+export function validarPagoDeuda({ monto, fecha, forma, nota }, detalles, empezarPor = null) {
+  if (!detalles.length) return "Primero cargá un remito.";
   if (!esMonto(monto) || monto <= 0) return "Escribí el monto del pago, por ejemplo 98640 o 98640,50.";
   if (!fechaValida(fecha)) return "Elegí la fecha del pago.";
   if (forma && !COMO_SE_PAGO.includes(forma)) return "Elegí cómo se pagó.";
   if (String(nota ?? "").trim().length > NOTA_MAX) return `La nota es muy larga (máximo ${NOTA_MAX} letras).`;
-  if (estaPagado(gasto) && totalPagos(gasto) < gasto.monto) {
-    return "Este remito está marcado como Pagado sin pagos cargados. Para cargarle pagos, pasalo a “A pagar” desde Gastos.";
+  if (!ordenDePago(detalles).length && !destinoDelExcedente(detalles, empezarPor)) {
+    return "No hay ningún remito pendiente ni uno al que cargarle el pago de más (los marcados “Pagado” en Gastos no admiten pagos). Para bajar la deuda usá “Cargar deuda”.";
   }
   return null;
 }
 
 /**
- * Lo que pasa al cargar un pago a un remito: cuánto se aplica al remito, cuánto sobra (excedente, baja la deuda congelada),
- * el remito con el pago ya agregado y lo que le queda de saldo.
+ * REPARTE UN PAGO entre los remitos: cada uno se cubre completo, del más reciente al más antiguo (o empezando por `empezarPor`),
+ * y lo que sobra de un remito pasa al siguiente, hasta que no quede ninguno con saldo. Recién el remanente baja la deuda
+ * congelada: se anota como excedente en el último remito cubierto (si no había ninguno con saldo, en el elegido o el más reciente).
+ * Cada parte lleva el remito con su pago ya agregado (con `forma` y `nota`), cuánto se aplicó, el excedente y el saldo antes y después.
+ * `detalles` son los remitos (remitosDe) y `pago` es { monto, fecha, forma?, nota? } (ya validado con validarPagoDeuda).
  */
-export function pagoDeRemito(gasto, { monto, fecha, forma, nota }) {
-  const aplicado = Math.min(monto, saldoDe(gasto));
-  const pago = { monto, fecha };
+export function repartirPago(detalles, { monto, fecha, forma, nota }, empezarPor = null) {
+  let resto = monto;
+  const partes = [];
+  for (const d of ordenDePago(detalles, empezarPor)) {
+    if (resto <= 0) break;
+    const aplicado = Math.min(resto, d.saldo);
+    partes.push({ detalle: d, parte: aplicado, aplicado, excedente: 0 });
+    resto = aCentavos(resto - aplicado);
+  }
+  if (resto > 0) {
+    const ultima = partes.at(-1);
+    if (ultima) {
+      ultima.excedente = resto;
+      ultima.parte = aCentavos(ultima.parte + resto);
+    } else {
+      const destino = destinoDelExcedente(detalles, empezarPor);
+      if (destino) partes.push({ detalle: destino, parte: resto, aplicado: 0, excedente: resto });
+    }
+  }
+  const pago = { fecha };
   if (forma) pago.forma = forma;
   if (String(nota ?? "").trim()) pago.nota = String(nota).trim();
-  const despues = agregarPago(gasto, pago);
-  return { gasto: despues, aplicado, excedente: aCentavos(monto - aplicado), saldo: saldoDe(despues) };
+  const final = partes.map((p) => {
+    const despues = agregarPago(p.detalle.gasto, { ...pago, monto: p.parte });
+    return {
+      id: p.detalle.id, nro: p.detalle.nro, antes: p.detalle.gasto, gasto: despues, parte: p.parte,
+      aplicado: p.aplicado, excedente: p.excedente, saldoAntes: p.detalle.saldo, saldo: saldoDe(despues),
+    };
+  });
+  return {
+    partes: final,
+    aplicado: aCentavos(final.reduce((suma, p) => suma + p.aplicado, 0)),
+    excedente: aCentavos(final.reduce((suma, p) => suma + p.excedente, 0)),
+  };
 }
 
 /** Mensaje de error en español si la deuda a cargar no sirve, o null. */
