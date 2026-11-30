@@ -74,11 +74,31 @@ export function fechaValida(texto) {
   return f.getUTCFullYear() === a && f.getUTCMonth() === m - 1 && f.getUTCDate() === d;
 }
 
+// ---- Montos con centavos -------------------------------------------------------------------
+// Los montos son números con hasta 2 decimales (un remito puede ser $ 1.077.271,20). Toda suma se redondea a centavos
+// para que 0,1 + 0,2 dé 0,3 y no 0,30000000000000004.
+
+/** Redondea a centavos. */
+export const aCentavos = (n) => Math.round(n * 100) / 100;
+
+/** ¿Es un monto válido? Número finito, no negativo y con hasta 2 decimales. */
+export function esMonto(n) {
+  return typeof n === "number" && Number.isFinite(n) && n >= 0 && aCentavos(n) === n;
+}
+
+/** 1234567.5 -> "1.234.567,50"; 1500 -> "1.500" (los decimales solo si hay centavos). Sin el signo $. */
+export function numeroConComa(n, { siempreDecimales = false } = {}) {
+  const c = aCentavos(n);
+  const [entero, dec] = Math.abs(c).toFixed(2).split(".");
+  const miles = entero.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${c < 0 ? "-" : ""}${miles}${dec === "00" && !siempreDecimales ? "" : `,${dec}`}`;
+}
+
 // ---- Pagos y saldo -------------------------------------------------------------------------
 
 /** Suma de los pagos parciales registrados. */
 export function totalPagos(gasto) {
-  return (gasto.pagos ?? []).reduce((suma, p) => suma + p.monto, 0);
+  return aCentavos((gasto.pagos ?? []).reduce((suma, p) => suma + p.monto, 0));
 }
 
 export function estaPagado(gasto) {
@@ -92,12 +112,18 @@ export function pagadoDe(gasto) {
 
 /** Saldo a pagar: 0 si está pagado; si no, monto menos pagos parciales (nunca negativo). */
 export function saldoDe(gasto) {
-  return estaPagado(gasto) ? 0 : Math.max(0, gasto.monto - totalPagos(gasto));
+  return estaPagado(gasto) ? 0 : Math.max(0, aCentavos(gasto.monto - totalPagos(gasto)));
 }
 
-/** Registra un pago parcial. Si con eso se completa el monto, el gasto pasa a "Pagado". */
+/**
+ * Registra un pago parcial (con "cómo se pagó" y nota si vienen: los usan los remitos). Si con eso se completa el monto,
+ * el gasto pasa a "Pagado".
+ */
 export function agregarPago(gasto, pago) {
-  const nuevo = { ...gasto, pagos: [...(gasto.pagos ?? []), { fecha: pago.fecha, monto: pago.monto }] };
+  const nuevoPago = { fecha: pago.fecha, monto: pago.monto };
+  if (pago.forma) nuevoPago.forma = pago.forma;
+  if (pago.nota) nuevoPago.nota = pago.nota;
+  const nuevo = { ...gasto, pagos: [...(gasto.pagos ?? []), nuevoPago] };
   if (gasto.monto > 0 && totalPagos(nuevo) >= gasto.monto) nuevo.estado = "pagado";
   return nuevo;
 }
@@ -155,6 +181,9 @@ export function totales(gastos, hoy) {
       r.cantidadVencidos += 1;
     }
   }
+  r.pagado = aCentavos(r.pagado);
+  r.saldo = aCentavos(r.saldo);
+  r.saldoVencido = aCentavos(r.saldoVencido);
   return r;
 }
 
@@ -488,16 +517,17 @@ export function resumenDeFilas(filas) {
 
 /** Lo que faltaba pagar de un gasto: el monto que se paga al pasarlo a "Pagado". */
 export function montoAlMarcarPagado(gasto) {
-  return Math.max(0, gasto.monto - totalPagos(gasto));
+  return Math.max(0, aCentavos(gasto.monto - totalPagos(gasto)));
 }
 
 /**
  * El evento de un pago: qué gasto, cuánto se pagó y cuánto saldo queda. Es de tipo "saldada" si con ese pago el gasto
- * quedó en 0, y "pago" si todavía falta. `enviado: false` hasta que el programa de envío lo avisa. `ahora` es un texto ISO.
+ * quedó en 0 (`saldoAntes` es el saldo previo, si se conoce), y "pago" si todavía falta. `enviado: false` hasta que el programa de envío lo avisa. `ahora` es un texto ISO.
  */
-export function eventoDePago(gasto, { monto, saldo, ahora, por }) {
+export function eventoDePago(gasto, { monto, saldo, ahora, por, saldoAntes }) {
   const evento = {
-    tipo: saldo === 0 ? "saldada" : "pago",
+    // "Cuenta saldada" solo si este pago la deja en 0; un pago de más sobre una cuenta que ya estaba en 0 es un "pago".
+    tipo: saldo === 0 && saldoAntes !== 0 ? "saldada" : "pago",
     creadoEn: ahora,
     descripcion: gasto.descripcion,
     fechaPago: gasto.fechaPago,
@@ -536,12 +566,12 @@ export function fuenteDeFormaPago(formaPago) {
   return FUENTE_DE_FORMA[formaPago] ?? "";
 }
 
-/** Los cuatro disponibles como enteros >= 0 (lo que falta o no es un número vale 0). */
+/** Los cuatro disponibles como montos >= 0 (lo que falta o no es un número vale 0). */
 export function disponiblesDe(disp) {
   const r = {};
   for (const f of FUENTES) {
     const v = disp?.[f];
-    r[f] = Number.isInteger(v) && v > 0 ? v : 0;
+    r[f] = esMonto(v) && v > 0 ? v : 0;
   }
   return r;
 }
@@ -549,7 +579,7 @@ export function disponiblesDe(disp) {
 /** Suma de lo disponible en todas las fuentes. */
 export function totalDisponible(disp) {
   const d = disponiblesDe(disp);
-  return FUENTES.reduce((suma, f) => suma + d[f], 0);
+  return aCentavos(FUENTES.reduce((suma, f) => suma + d[f], 0));
 }
 
 /** "15.000" -> 15000; vacío -> 0; algo que no es un número -> null. */
@@ -571,8 +601,8 @@ export function totalesAPagar(gastos, hoy) {
   for (const g of gastosAPagar(gastos, hoy)) {
     const grupo = g.fechaPago < hoy ? r.vencidos : r.hoy;
     grupo.cantidad += 1;
-    grupo.saldo += saldoDe(g);
-    r.total += saldoDe(g);
+    grupo.saldo = aCentavos(grupo.saldo + saldoDe(g));
+    r.total = aCentavos(r.total + saldoDe(g));
     r.cantidad += 1;
   }
   return r;
@@ -581,7 +611,7 @@ export function totalesAPagar(gastos, hoy) {
 /** Lo disponible menos el total a pagar: "saldo" si sobra, "faltante" si falta, "justo" si da exacto. */
 export function resultadoDisponibilidad(disp, totalAPagar) {
   const disponible = totalDisponible(disp);
-  const diferencia = disponible - totalAPagar;
+  const diferencia = aCentavos(disponible - totalAPagar);
   return { disponible, totalAPagar, diferencia, monto: Math.abs(diferencia), tipo: diferencia > 0 ? "saldo" : diferencia < 0 ? "faltante" : "justo" };
 }
 
@@ -593,14 +623,14 @@ export function resumenPlan(plan, disp) {
   let seleccionado = 0;
   let cantidad = 0;
   for (const item of Object.values(plan ?? {})) {
-    if (!Number.isInteger(item?.monto) || item.monto <= 0) continue;
-    seleccionado += item.monto;
+    if (!esMonto(item?.monto) || item.monto <= 0) continue;
+    seleccionado = aCentavos(seleccionado + item.monto);
     cantidad += 1;
-    if (porFuente[item.fuente]) porFuente[item.fuente].asignado += item.monto;
+    if (porFuente[item.fuente]) porFuente[item.fuente].asignado = aCentavos(porFuente[item.fuente].asignado + item.monto);
   }
-  for (const f of FUENTES) porFuente[f].queda = porFuente[f].disponible - porFuente[f].asignado;
-  const disponible = FUENTES.reduce((suma, f) => suma + d[f], 0);
-  return { porFuente, seleccionado, cantidad, disponible, queda: disponible - seleccionado, faltan: FUENTES.filter((f) => porFuente[f].queda < 0) };
+  for (const f of FUENTES) porFuente[f].queda = aCentavos(porFuente[f].disponible - porFuente[f].asignado);
+  const disponible = aCentavos(FUENTES.reduce((suma, f) => suma + d[f], 0));
+  return { porFuente, seleccionado, cantidad, disponible, queda: aCentavos(disponible - seleccionado), faltan: FUENTES.filter((f) => porFuente[f].queda < 0) };
 }
 
 /**
@@ -642,7 +672,7 @@ export function limpiarPlan(plan, pendientes) {
     const item = plan?.[g.id];
     if (!item || !FUENTES.includes(item.fuente)) continue;
     const saldo = saldoDe(g);
-    const monto = Math.min(Number.isInteger(item.monto) ? item.monto : saldo, saldo);
+    const monto = Math.min(esMonto(item.monto) ? item.monto : saldo, saldo);
     if (monto > 0) r[g.id] = { fuente: item.fuente, monto };
   }
   return r;
@@ -658,7 +688,7 @@ export function errorDelPlan(plan, pendientes, disp) {
     const item = plan[id];
     if (!g) return "Alguno de los gastos elegidos ya no está pendiente (puede que lo haya pagado otra persona). Revisá la lista.";
     if (!FUENTES.includes(item.fuente)) return `Elegí con qué se paga “${g.descripcion}”.`;
-    if (!Number.isInteger(item.monto) || item.monto <= 0) return `Escribí cuánto se paga de “${g.descripcion}”.`;
+    if (!esMonto(item.monto) || item.monto <= 0) return `Escribí cuánto se paga de “${g.descripcion}”.`;
     if (item.monto > saldoDe(g)) return `Lo que se paga de “${g.descripcion}” supera su saldo (${formatoPesos(saldoDe(g))}).`;
   }
   const { porFuente, faltan } = resumenPlan(plan, disp);
@@ -687,11 +717,16 @@ export function disponibleDespuesDePagar(disp, plan) {
 
 // ---- Formato y validación ------------------------------------------------------------------
 
-/** 1234567 -> "$ 1.234.567" */
+/** 1234567 -> "$ 1.234.567"; 1077271.2 -> "$ 1.077.271,20" (los centavos solo si hay). */
 export function formatoPesos(n) {
-  const signo = n < 0 ? "-" : "";
-  const texto = String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  return `${signo}$ ${texto}`;
+  const texto = numeroConComa(Math.abs(n));
+  return `${aCentavos(n) < 0 ? "-" : ""}$ ${texto}`;
+}
+
+/** Siempre con centavos: 37912714.47 -> "$ 37.912.714,47"; 98640 -> "$ 98.640,00". */
+export function formatoPesosCentavos(n) {
+  const texto = numeroConComa(Math.abs(n), { siempreDecimales: true });
+  return `${aCentavos(n) < 0 ? "-" : ""}$ ${texto}`;
 }
 
 /** "2026-12-05" -> "05/12/2026" */
@@ -700,11 +735,15 @@ export function formatoFecha(iso) {
   return `${d}/${m}/${a}`;
 }
 
-/** "15.000", "$ 15000" o "15000,50" -> entero en pesos. Devuelve null si no es un número. */
+/** "15.000", "$ 15000" o "15000,50" -> pesos con hasta 2 decimales. Devuelve null si no es un número. */
 export function parseMonto(texto) {
-  const limpio = String(texto ?? "").replace(/[$\s]/g, "").replace(/\./g, "").replace(",", ".");
+  const crudo = String(texto ?? "").replace(/[$\s]/g, "");
+  // Un punto con 1 o 2 cifras al final y sin coma ("1500.75", como escribe quien tiene el teclado en inglés) es un decimal:
+  // los puntos de miles siempre van de a 3 cifras ("1.500"), así que no se confunden.
+  if (/^\d+\.\d{1,2}$/.test(crudo)) return aCentavos(Number(crudo));
+  const limpio = crudo.replace(/\./g, "").replace(",", ".");
   if (!/^\d+(\.\d+)?$/.test(limpio)) return null;
-  return Math.round(Number(limpio));
+  return aCentavos(Number(limpio));
 }
 
 /** Devuelve un mensaje de error en español, o null si el gasto es válido. */
@@ -712,7 +751,7 @@ export function validarGasto(g) {
   const descripcion = String(g.descripcion ?? "").trim();
   if (!descripcion) return "Escribí una descripción.";
   if (descripcion.length > 120) return "La descripción es muy larga (máximo 120 letras).";
-  if (!Number.isInteger(g.monto) || g.monto < 0) return "El monto tiene que ser un número, por ejemplo 15000.";
+  if (!esMonto(g.monto)) return "El monto tiene que ser un número, por ejemplo 15000 o 15000,50.";
   if (!fechaValida(g.fechaPago)) return "Elegí la fecha de pago.";
   if (!ESTADOS.includes(g.estado)) return "Elegí un estado.";
   if (g.formaPago && !FORMAS_PAGO.includes(g.formaPago)) return "Elegí una forma de pago válida.";
@@ -722,9 +761,248 @@ export function validarGasto(g) {
 
 /** Devuelve un mensaje de error en español, o null si el pago es válido para ese gasto. */
 export function validarPago(gasto, pago) {
-  if (!Number.isInteger(pago.monto) || pago.monto <= 0) return "Escribí el monto del pago, por ejemplo 50000.";
+  if (!esMonto(pago.monto) || pago.monto <= 0) return "Escribí el monto del pago, por ejemplo 50000.";
   if (!fechaValida(pago.fecha)) return "Elegí la fecha del pago.";
   if (estaPagado(gasto)) return "Este gasto ya está pagado.";
   if (pago.monto > saldoDe(gasto)) return `El pago supera el saldo (${formatoPesos(saldoDe(gasto))}).`;
   return null;
+}
+
+// ---- Deuda Copani ---------------------------------------------------------------------------
+// Seguimiento de la deuda con el proveedor principal (Cabaña San Ignacio, "Copani"). Hay dos cosas:
+//  1. La DEUDA CONGELADA: un monto con su fecha ("Cargada al 14/11/2026"), que una persona carga a mano (colección
+//     `deuda`, documento `copani`: { monto, fecha, cargadoEn, por }).
+//  2. Los REMITOS: cada pedido que llega. Un remito ES un gasto común (colección `gastos`) con dos campos más:
+//     `remito` (el número, "N/A" si no tiene) y `fechaRemito`. Así aparece en Gastos con su vencimiento (7 días después
+//     de la fecha del remito, estado "A pagar") y todo lo demás (Disponibilidad y Pagos, avisos, Excel) lo trata como
+//     cualquier gasto. Los pagos del remito son los pagos parciales del gasto, con "cómo se pagó" y una nota.
+// REGLA DE LOS PAGOS: un pago descuenta el remito; si es MÁS que lo que faltaba, la diferencia (el "excedente") baja la
+// deuda congelada. Solo cuentan los excedentes de pagos con fecha igual o posterior a la de la deuda cargada: los
+// anteriores ya están dentro del monto que se cargó.
+
+export const PROVEEDOR_COPANI = "Copani";
+export const DIAS_VENCIMIENTO_REMITO = 7;
+export const RUBRO_REMITO = "productos";
+export const NRO_SIN_NUMERO = "N/A";
+export const NRO_MAX = 20;
+export const NOTA_MAX = 120;
+
+/** Cómo se pagó un remito (se muestra en el reporte). Para agregar una forma, sumarla acá. */
+export const COMO_SE_PAGO = ["efectivo", "transferencia", "cheque", "otro"];
+export const ETIQUETAS_COMO_SE_PAGO = { efectivo: "Efectivo", transferencia: "Transferencia", cheque: "Cheque", otro: "Otro" };
+
+export function etiquetaComoSePago(clave) {
+  return ETIQUETAS_COMO_SE_PAGO[clave] ?? "";
+}
+
+/** "2026-11-02" + 7 -> "2026-11-09" (pasa de mes y de año sin problema). */
+export function sumarDias(fechaISO, dias) {
+  const [a, m, d] = fechaISO.split("-").map(Number);
+  const f = new Date(Date.UTC(a, m - 1, d + dias));
+  const dos = (n) => String(n).padStart(2, "0");
+  return `${f.getUTCFullYear()}-${dos(f.getUTCMonth() + 1)}-${dos(f.getUTCDate())}`;
+}
+
+/** ¿Es un remito? (un gasto de una sola vez con número de remito) */
+export function esRemito(gasto) {
+  return typeof gasto?.remito === "string" && !gasto.recurrente;
+}
+
+/** "Remito 189 · Copani" (así se lee en la lista de Gastos y se busca con la lupa). */
+export function descripcionDeRemito(nro) {
+  return `Remito ${nro} · ${PROVEEDOR_COPANI}`;
+}
+
+const normalizarNro = (nro) => (String(nro ?? "").trim() || NRO_SIN_NUMERO);
+
+/**
+ * Mensaje de error en español si los datos del remito no sirven, o null. `remitos` son los ya cargados; `idActual` es el
+ * remito que se está editando (para no compararlo consigo mismo). Dos remitos no pueden tener el mismo número (salvo "N/A").
+ */
+export function validarRemito({ nro, fecha, importe }, remitos = [], idActual = null) {
+  const numero = normalizarNro(nro);
+  if (numero.length > NRO_MAX) return `El número de remito es muy largo (máximo ${NRO_MAX} letras).`;
+  if (!fechaValida(fecha)) return "Elegí la fecha del remito.";
+  if (!esMonto(importe) || importe <= 0) return "Escribí el importe del remito, por ejemplo 98640 o 98640,50.";
+  const repetido = numero !== NRO_SIN_NUMERO
+    && remitos.some((r) => r.id !== idActual && String(r.remito).toLowerCase() === numero.toLowerCase());
+  if (repetido) return `Ya cargaste el remito ${numero}. Si es otro pedido, usá otro número (o “${NRO_SIN_NUMERO}”).`;
+  return null;
+}
+
+/** El gasto que se guarda al cargar un remito: vence 7 días después de la fecha del remito y arranca en "A pagar". */
+export function crearRemito({ nro, fecha, importe }, ahora) {
+  const numero = normalizarNro(nro);
+  return {
+    descripcion: descripcionDeRemito(numero),
+    monto: importe,
+    fechaPago: sumarDias(fecha, DIAS_VENCIMIENTO_REMITO),
+    estado: "a_pagar",
+    rubro: RUBRO_REMITO,
+    pagos: [],
+    remito: numero,
+    fechaRemito: fecha,
+    cargadoEn: ahora,
+  };
+}
+
+/**
+ * Cambia el número, la fecha o el importe de un remito ya cargado. El vencimiento se recalcula solo si cambió la fecha
+ * del remito (si alguien lo cambió a mano en Gastos y la fecha no se toca, se respeta). Si el importe cambia, el estado se
+ * reacomoda: con los pagos completos pasa a "Pagado" y, si deja de estar completo, vuelve a "A pagar".
+ */
+export function editarRemito(gasto, { nro, fecha, importe }) {
+  const numero = normalizarNro(nro);
+  const nuevo = { ...gasto, remito: numero, fechaRemito: fecha, monto: importe };
+  if (gasto.descripcion === descripcionDeRemito(gasto.remito)) nuevo.descripcion = descripcionDeRemito(numero);
+  if (fecha !== gasto.fechaRemito) nuevo.fechaPago = sumarDias(fecha, DIAS_VENCIMIENTO_REMITO);
+  const pagado = totalPagos(nuevo);
+  if (estaPagado(nuevo) && pagado > 0 && pagado < importe && totalPagos(gasto) >= gasto.monto) nuevo.estado = "a_pagar";
+  else if (!estaPagado(nuevo) && pagado > 0 && pagado >= importe) nuevo.estado = "pagado";
+  return nuevo;
+}
+
+/** Del más viejo al más nuevo: por fecha del remito y, si es la misma, por el momento en que se cargó. */
+function porAntiguedad(a, b) {
+  return (a.fecha ?? "").localeCompare(b.fecha ?? "")
+    || (a.cargadoEn ?? "").localeCompare(b.cargadoEn ?? "")
+    || String(a.nro).localeCompare(String(b.nro), "es", { numeric: true });
+}
+
+/**
+ * Todo lo que se muestra de un remito: importe, lo pagado, el excedente, el saldo y cada pago con su parte de excedente.
+ * Los pagos se recorren por fecha: cada uno completa lo que faltaba del remito y lo que sobra es excedente. Un remito que se
+ * marcó "Pagado" a mano sin pagos cuenta como pagado en su totalidad ("manual"): ese monto no tiene fecha ni forma.
+ */
+export function detalleRemito(gasto) {
+  const manual = estaPagado(gasto) ? Math.max(0, aCentavos(gasto.monto - totalPagos(gasto))) : 0;
+  const ordenados = (gasto.pagos ?? [])
+    .map((p, indice) => ({ ...p, indice }))
+    .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.indice - b.indice);
+  let acumulado = manual;
+  const pagos = ordenados.map((p) => {
+    const falta = Math.max(0, aCentavos(gasto.monto - acumulado));
+    acumulado = aCentavos(acumulado + p.monto);
+    return { ...p, excedente: aCentavos(p.monto - Math.min(p.monto, falta)) };
+  });
+  const saldo = saldoDe(gasto);
+  return {
+    id: gasto.id,
+    gasto,
+    nro: gasto.remito,
+    fecha: gasto.fechaRemito,
+    vence: gasto.fechaPago,
+    cargadoEn: gasto.cargadoEn ?? "",
+    importe: gasto.monto,
+    pago: acumulado,
+    manual,
+    excedente: aCentavos(pagos.reduce((suma, p) => suma + p.excedente, 0)),
+    saldo,
+    estado: saldo === 0 ? "pagado" : "pendiente",
+    pagos,
+  };
+}
+
+/** Los remitos con su detalle, del más viejo al más nuevo. */
+export function remitosDe(gastos) {
+  return gastos.filter(esRemito).map(detalleRemito).sort(porAntiguedad);
+}
+
+/** Totales de la tabla de remitos. */
+export function resumenRemitos(detalles) {
+  const r = { cantidad: detalles.length, importe: 0, pago: 0, excedente: 0, saldo: 0, conSaldo: 0, pagos: 0 };
+  for (const d of detalles) {
+    r.importe += d.importe;
+    r.pago += d.pago;
+    r.excedente += d.excedente;
+    r.saldo += d.saldo;
+    if (d.saldo > 0) r.conSaldo += 1;
+    r.pagos += d.pagos.length + (d.manual > 0 ? 1 : 0);
+  }
+  for (const k of ["importe", "pago", "excedente", "saldo"]) r[k] = aCentavos(r[k]);
+  return r;
+}
+
+/**
+ * Todos los pagos para el reporte, agrupados por remito (en el orden de los remitos) y por fecha dentro de cada uno.
+ * Un remito marcado "Pagado" a mano aparece con una línea "Marcado como pagado" por lo que no tiene pagos.
+ */
+export function pagosDeRemitos(detalles) {
+  const filas = [];
+  for (const d of detalles) {
+    if (d.manual > 0) filas.push({ nro: d.nro, fecha: "", forma: "", nota: "Marcado como pagado", monto: d.manual, excedente: 0, manual: true });
+    for (const p of d.pagos) filas.push({ nro: d.nro, fecha: p.fecha, forma: p.forma ?? "", nota: p.nota ?? "", monto: p.monto, excedente: p.excedente, manual: false });
+  }
+  return filas;
+}
+
+/** El remito al que va un pago si no se elige otro: el más reciente que todavía tiene saldo (si no hay, el más reciente). */
+export function remitoParaPagar(detalles) {
+  const orden = [...detalles].sort(porAntiguedad);
+  return [...orden].reverse().find((d) => d.saldo > 0) ?? orden.at(-1) ?? null;
+}
+
+/** ¿El remito pasa lo escrito en el buscador? Todas las palabras tienen que estar (número, fecha o importe). */
+export function coincideRemito(detalle, texto) {
+  const palabras = quitarTildes(String(texto ?? "").toLowerCase()).split(/\s+/).filter(Boolean);
+  if (!palabras.length) return true;
+  const pajar = quitarTildes([
+    detalle.nro,
+    detalle.fecha ? formatoFecha(detalle.fecha) : "",
+    numeroConComa(detalle.importe, { siempreDecimales: true }),
+    String(detalle.importe).replace(".", ","),
+    detalle.estado,
+  ].join(" ").toLowerCase());
+  return palabras.every((p) => pajar.includes(p));
+}
+
+function quitarTildes(texto) {
+  return texto.normalize("NFD").replace(/[̀-ͯ]/g, "");
+}
+
+/** Mensaje de error en español si el pago no se puede cargar a ese remito, o null. */
+export function validarPagoRemito(gasto, { monto, fecha, forma, nota }) {
+  if (!esMonto(monto) || monto <= 0) return "Escribí el monto del pago, por ejemplo 98640 o 98640,50.";
+  if (!fechaValida(fecha)) return "Elegí la fecha del pago.";
+  if (forma && !COMO_SE_PAGO.includes(forma)) return "Elegí cómo se pagó.";
+  if (String(nota ?? "").trim().length > NOTA_MAX) return `La nota es muy larga (máximo ${NOTA_MAX} letras).`;
+  if (estaPagado(gasto) && totalPagos(gasto) < gasto.monto) {
+    return "Este remito está marcado como Pagado sin pagos cargados. Para cargarle pagos, pasalo a “A pagar” desde Gastos.";
+  }
+  return null;
+}
+
+/**
+ * Lo que pasa al cargar un pago a un remito: cuánto se aplica al remito, cuánto sobra (excedente, baja la deuda congelada),
+ * el remito con el pago ya agregado y lo que le queda de saldo.
+ */
+export function pagoDeRemito(gasto, { monto, fecha, forma, nota }) {
+  const aplicado = Math.min(monto, saldoDe(gasto));
+  const pago = { monto, fecha };
+  if (forma) pago.forma = forma;
+  if (String(nota ?? "").trim()) pago.nota = String(nota).trim();
+  const despues = agregarPago(gasto, pago);
+  return { gasto: despues, aplicado, excedente: aCentavos(monto - aplicado), saldo: saldoDe(despues) };
+}
+
+/** Mensaje de error en español si la deuda a cargar no sirve, o null. */
+export function validarDeuda({ monto, fecha }) {
+  if (!esMonto(monto)) return "Escribí el monto de la deuda, por ejemplo 37912714,47.";
+  if (!fechaValida(fecha)) return "Elegí la fecha de la deuda.";
+  return null;
+}
+
+/**
+ * La deuda con Copani hoy: el monto cargado menos los excedentes de pagos con fecha igual o posterior a la de la carga.
+ * `deuda` es { monto, fecha } (o null si todavía no se cargó). `actual` es null mientras no haya deuda cargada.
+ */
+export function resumenDeuda(deuda, detalles) {
+  const desde = deuda?.fecha ?? "";
+  let excedentes = 0;
+  for (const d of detalles) {
+    for (const p of d.pagos) if (p.excedente > 0 && p.fecha >= desde) excedentes += p.excedente;
+  }
+  excedentes = aCentavos(excedentes);
+  const cargada = deuda ? deuda.monto : null;
+  return { cargada, fecha: deuda?.fecha ?? null, excedentes, actual: cargada === null ? null : aCentavos(cargada - excedentes) };
 }

@@ -29,6 +29,10 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - Solapa "Disponibilidad y Pagos": total a pagar hoy (vencidos + lo que vence hoy), lo disponible en Mercado Pago, Mercado
   Pago Futuro, Galicia y Efectivo (cargado por las personas), saldo o faltante, y un planificador para elegir qué gastos
   se pagan y con qué lugar, y registrar los pagos.
+- Solapa "Deuda Copani": seguimiento de la deuda con el proveedor principal "Cabaña San Ignacio" (alias Copani): deuda congelada
+  (monto + fecha, editable), remitos (Nro./fecha/importe) que también son gastos con vencimiento a 7 días y estado "A pagar", pagos
+  que descuentan el remito más reciente (lo que sobra baja la deuda), detalle de remitos (Pagado verde / Pendiente naranja) y
+  reporte PDF ("Extraer reporte").
 - Notificaciones push a todos los usuarios: vencimientos del día (una vez por día, 8:05), pago registrado y cuenta saldada. Activas
   por defecto; se apagan y encienden en Configuración (por dispositivo).
 
@@ -84,6 +88,49 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   NO implementarlos y se quitaron del proyecto. El diseño y el código (GitHub Actions + cuenta "robot" de Firebase + SMTP)
   quedaron en el historial de git: commit `4e375d6` y su `git revert`. Su estructura (cliente REST de Firestore, cola de
   eventos, marcas anti-duplicado, registro sin datos sensibles) se REUTILIZÓ para las notificaciones push.
+- Deuda Copani (solapa "Deuda Copani"; lógica pura en `logica.js`, sección "Deuda Copani", con tests en `test/deuda.test.js`; HTML en
+  `docs/vista-deuda.js`; eventos y diálogos en `app.js`, sección "Deuda Copani"; documento `deuda/copani`). PEDIDO (30/11/2026): replicar la función
+  "Deuda Copani" de otra app del dueño (captura + PDF "Reporte de remitos"): deuda congelada grande (hoy $ 37.912.714,47), "Extraer reporte" (PDF),
+  "Cargar deuda" (monto total editable + fecha), "Cargar remito" (Nro./Fecha/Importe) y detalle de remitos (Pagado verde / Pendiente naranja); cada remito
+  aparece en Gastos con vencimiento 7 días después de la fecha del remito y estado "A pagar"; los pagos "descuentan el remito más reciente" y, si el pago
+  supera el remito, "la diferencia debe descontar de la deuda congelada". El dueño dijo "si necesitás saber algo más, avisame"; se resolvió con estos
+  criterios (confirmar con él, ver Pendiente):
+  (1) UN REMITO ES UN GASTO común (colección `gastos`) con tres campos más: `remito` (número; "N/A" si no tiene), `fechaRemito` y `cargadoEn` (ISO; ordena
+  los de la misma fecha). `crearRemito`: `descripcion` "Remito 189 · Copani", `fechaPago` = fecha + 7 (`DIAS_VENCIMIENTO_REMITO`), `estado` "a_pagar", `rubro`
+  "productos". No hay colección propia: así los remitos entran solos en Gastos, Disponibilidad y Pagos, avisos y Excel. Un remito no puede ser recurrente. Número
+  repetido se rechaza (salvo "N/A"). `editarRemito` recalcula el vencimiento solo si cambia la fecha del remito y reacomoda el estado si cambia el importe.
+  (2) LOS PAGOS son los pagos parciales del gasto (`pagos`), con dos campos opcionales: `forma` (`COMO_SE_PAGO`: efectivo, transferencia, cheque, otro; lista del
+  dueño solo mostraba Efectivo y Transferencia) y `nota` (hasta 120 letras). `agregarPago` los copia si vienen.
+  (3) EXCEDENTE (`detalleRemito`): los pagos se recorren por fecha; cada uno completa lo que faltaba del remito y lo que sobra es excedente. Un pago puede superar
+  el saldo SOLO desde la solapa Deuda Copani (`validarPagoRemito`/`pagoDeRemito`; en el detalle de Gastos `validarPago` sigue rechazando pasarse del saldo).
+  Un pago a un remito ya pagado con pagos cargados es todo excedente; a uno marcado "Pagado" a mano SIN pagos cargados no se le pueden cargar pagos (se explica).
+  Un remito marcado "Pagado" a mano cuenta completo (`manual`) y en el detalle/PDF aparece como "Marcado como pagado".
+  (4) QUÉ PAGO VA A QUÉ REMITO: "Cargar pago" propone el remito MÁS RECIENTE CON SALDO (`remitoParaPagar`; si todos están pagados, el más reciente) y se puede
+  elegir otro; el "+ Pago" de cada remito lo deja elegido. Lo que sobra NO pasa a otros remitos más viejos: baja la deuda congelada (como pidió el dueño).
+  (5) DEUDA VIGENTE (`resumenDeuda`) = monto cargado − excedentes de pagos con FECHA >= la fecha de la deuda cargada. "Cargar deuda" reemplaza monto y fecha
+  (no guarda historial: el cuadro trae lo cargado para editarlo; para volver atrás se vuelve a cargar). Los excedentes anteriores a esa fecha ya estaban
+  dentro del monto que se cargó (decisión mía: el dueño no lo aclaró). Si el excedente supera la deuda queda en negativo y se ve en verde ("a favor").
+  (6) CENTAVOS EN TODA LA APP: los montos eran enteros; la deuda y los remitos traen centavos (1.077.271,20), así que `aCentavos`/`esMonto` (hasta 2 decimales)
+  reemplazan los chequeos `Number.isInteger` (gastos, pagos, plan de Disponibilidad y Pagos, disponibles, eventos). Toda suma se redondea a centavos.
+  `formatoPesos` muestra los centavos solo si hay (los gastos enteros se ven igual que antes); la solapa Deuda Copani y el PDF siempre los muestran
+  (`formatoPesosCentavos`). `parseMonto`: punto = miles y coma = decimal, SALVO un punto con 1 o 2 cifras al final y sin coma ("37912714.47", teclado en
+  inglés), que es decimal (si no, el monto saldría 100 veces mayor); además cada campo de monto muestra "Se carga como $ …" mientras se escribe. En el Excel
+  mensual el formato de los importes pasó a `"$" #,##0.00` (si no, los centavos se verían redondeados). El número de reglas pasó de `is int` a `is number`.
+  (7) NOTIFICACIONES: cada pago de un remito deja su evento como cualquier pago (`registrarPago(gasto, monto, saldo, saldoAntes)`; el monto es el pago COMPLETO,
+  excedente incluido). Un pago de más sobre una cuenta que ya estaba en 0 es un "pago" (no vuelve a decir "Cuenta saldada": `eventoDePago` recibe `saldoAntes`).
+  (8) REGLAS: `gastoValido` acepta `remito` (hasta 20 letras), `fechaRemito` y `cargadoEn`; nueva colección `deuda` (solo el documento `copani`:
+  `{ monto, fecha, cargadoEn, por }`; no se puede borrar). HAY QUE REPUBLICARLAS A MANO. Si faltan: con `deuda` denegada, aviso rojo ("los datos de Deuda Copani");
+  cargar un remito falla con el aviso "falta actualizar las reglas" y no guarda nada (las reglas viejas rechazan los campos nuevos y los centavos).
+  (9) REPORTE PDF (`docs/reporte-deuda.js` arma el contenido; `docs/pdf.js` es un escritor de PDF propio, sin dependencias, como `xlsx.js`: fuentes estándar
+  Helvetica/Helvetica-Bold con WinAnsi y las métricas AFM de Adobe para centrar y alinear, rectángulos con esquinas redondeadas, líneas, imagen RGB con los datos
+  de un PNG incrustados tal cual (FlateDecode + predictores PNG, ISO 32000-1 §7.4.4.4) y tabla xref). Mismo diseño que el PDF de ejemplo del dueño (banda roja con
+  logo, resumen de tres datos, tabla "Remitos" con totales, "Detalle de pagos" con totales, pie con "Página n de N"); si hay muchos remitos o pagos sigue en
+  más páginas con el encabezado repetido. Colores muestreados del PDF original. El logo vive en `docs/logo-pdf.js`, GENERADO por `scripts/logo-pdf.py` (Pillow;
+  si se cambia el logo, volver a correrlo y luego `npm run actualizar-version`). Con los mismos datos y la misma hora el archivo sale idéntico (hay test).
+  Se verificó abriendo los archivos con pypdf y poppler (`pdftotext`, `pdftoppm`) en el entorno de Claude, comparando el render con el PDF del dueño; no se probó
+  en un lector de PDF de celular. Descarga: igual que el Excel (`entregarArchivo`: Compartir en iPhone, descarga normal en el resto).
+  (10) QUEDÓ FUERA (no se pidió): historial de cambios de la deuda, pagos a la deuda sin remito (se resuelve con "Cargar deuda"), forma de pago en el reporte de
+  Disponibilidad y Pagos, y Excel de remitos. El selector "Cómo se pagó" arranca en "Sin definir" (no se supone Transferencia).
 - Forma de pago: campo `formaPago` del GASTO (claves `manual_mp`, `debito_mp`, `manual_galicia`,
   `debito_galicia`, `efectivo`; ver `FORMAS_PAGO` en `docs/logica.js`). Es opcional: "Sin definir" = el campo
   no se guarda. Se interpretó "los pagos" del dueño como los gastos por pagar; los pagos parciales no
@@ -249,6 +296,8 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - `docs/logica.js`: reglas puras (estados, saldos, pagos, totales, orden, formato, validación). Con tests.
 - `docs/datos.js`: acceso a datos (modo nube y modo demo, misma interfaz).
 - `docs/reporte.js` y `docs/xlsx.js`: el Excel mensual (diseño del reporte y escritor de archivos .xlsx).
+- `docs/vista-deuda.js`, `docs/reporte-deuda.js`, `docs/pdf.js`, `docs/logo-pdf.js`: la solapa Deuda Copani (HTML sin DOM, probado en Node en `test/vistas.test.js`),
+  su reporte PDF (`test/reporte-deuda.test.js`), el escritor de PDF sin dependencias y el logo incrustado (generado por `scripts/logo-pdf.py`).
 - `docs/actualizacion.js`: aviso de versión nueva (consultar, comparar, actualizar). `docs/version.js` y `docs/version.json`: sello, número y
   fecha de la versión, GENERADOS (no editar a mano). `scripts/version.js`: los calcula (`npm run actualizar-version`; el número sale de `package.json`).
 - `docs/sw.js` (service worker, solo push) y `docs/notificaciones.js` (suscripción, claves, estados; sin DOM propio: se prueba en Node con una
@@ -285,6 +334,11 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   no se puede avanzar sin conflicto o el CI falla, NO se fuerza: se corrige o se avisa; no se publica nada que el dueño no haya pedido ni nada con
   pruebas en rojo; los cambios solo de documentación no se publican aparte (viajan con la próxima versión). Esta autorización cubre publicar en
   `main`; cualquier otra acción hacia afuera (borrar ramas, cambiar ajustes del repositorio, abrir PR) sigue necesitando su pedido.
+- REGLAS DE LA VERSIÓN 1.3 (Deuda Copani; hay que republicarlas a mano): permiten los campos `remito`/`fechaRemito`/`cargadoEn` en los gastos, montos con centavos
+  (`is number`) en gastos, disponibilidad y eventos, y la colección `deuda` (documento `copani`). Se pega desde `function gastoValido(g) {` hasta el final (el bloque
+  `autorizado()` con los emails reales NO se toca). Sin eso: aviso rojo y no se pueden cargar remitos (ni montos con centavos).
+- DEUDA COPANI, por confirmar con el dueño (decisiones mías, ver Decisiones → Deuda Copani): rubro "Productos" de los remitos, formas de "Cómo se pagó", que los
+  excedentes cuenten desde la fecha de la deuda cargada y que lo que sobra de un pago no pase a otros remitos. Probar con un celular real el PDF (Android e iPhone).
 - Reglas de Firestore de la versión 1.1 (hay que republicarlas a mano): agregan `permitido()`/`porUid()` y las colecciones `disponibilidad` y `usuarios`.
   Se pega desde `function gastoValido(g) {` hasta el final (el bloque `autorizado()` con los emails reales NO se toca). Sin eso la app sigue andando
   pero: aviso rojo en "Disponibilidad y Pagos" (no guarda lo disponible) y no se ofrece cambiar el email.

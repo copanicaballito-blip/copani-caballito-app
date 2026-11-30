@@ -7,14 +7,14 @@
 //     se registran los pagos juntos.
 import {
   FUENTES, disponiblesDe, etiquetaFuente, etiquetaForma, formatoFecha, formatoPesos, gastosAPagar, hoyISO,
-  pagadoDe, resultadoDisponibilidad, resumenPlan, saldoDe, textoVencimiento, totalesAPagar,
+  numeroConComa, pagadoDe, resultadoDisponibilidad, resumenPlan, saldoDe, textoVencimiento, totalesAPagar,
 } from "./logica.js";
 
 const esc = (texto) =>
   String(texto).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-/** 1234567 -> "1.234.567" (sin el signo $, para los campos que se escriben). */
-export const conPuntos = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+/** 1234567 -> "1.234.567"; 1500.5 -> "1.500,50" (sin el signo $, para los campos que se escriben). */
+export const conPuntos = (n) => numeroConComa(n);
 
 /** "Cargado hoy a las 10:32 por ana@…" / "⚠ Cargado el 27/11/2026…". */
 function textoCarga(disp, hoy) {
@@ -51,7 +51,7 @@ function itemPlan(g, hoy, plan, rp, escrito) {
     controles = `
       <div class="plan-controles">
         <label>Pagar ($)
-          <input data-plan-monto="${id}" data-foco="plan-monto:${id}" inputmode="numeric" autocomplete="off" value="${esc(textoMonto)}">
+          <input data-plan-monto="${id}" data-foco="plan-monto:${id}" inputmode="decimal" autocomplete="off" value="${esc(textoMonto)}">
         </label>
         <label>Con
           <select data-plan-fuente="${id}" data-foco="plan-fuente:${id}">
@@ -139,7 +139,7 @@ export function htmlDisponibilidad({ gastos, hoy, disp, plan, escrito = {} }) {
     const valor = escrito[`disp:${f}`] ?? (d[f] ? conPuntos(d[f]) : "");
     return `
       <label>${esc(etiquetaFuente(f))}
-        <span class="campo"><b>$</b><input data-disp="${f}" data-foco="disp:${f}" inputmode="numeric" autocomplete="off" placeholder="0" value="${esc(valor)}"></span>
+        <span class="campo"><b>$</b><input data-disp="${f}" data-foco="disp:${f}" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(valor)}"></span>
       </label>`;
   }).join("");
 

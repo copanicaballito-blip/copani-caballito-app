@@ -330,3 +330,40 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .interruptor input:disabled + .pista { opacity: .45; }
 .interruptor input:focus-visible + .pista { outline: 3px solid #1a73e8; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .interruptor .pista, .interruptor .pista::after { transition: none; } }
+
+/* ---- Deuda Copani ------------------------------------------------------------------------------- */
+.deuda-hero { background: #fff; border: 1px solid var(--borde); border-radius: 14px; padding: 16px; margin-bottom: 12px; }
+.deuda-rotulo { display: block; font-size: .78rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--suave); }
+.deuda-monto { display: block; font-size: 2.1rem; line-height: 1.15; margin: 4px 0 2px; color: var(--vencido); overflow-wrap: anywhere; }
+.deuda-monto.favor { color: var(--pagado); }
+.deuda-hero small { display: block; color: var(--suave); font-size: .85rem; }
+.deuda-botones { display: flex; gap: 8px; margin-top: 12px; }
+.deuda-botones button { flex: 1; }
+.resumen.dos { grid-template-columns: 1fr 1fr; }
+.dato.naranja { border-color: var(--a_pagar); }
+.deuda .verde { color: var(--pagado); }
+.deuda .naranja { color: #b35c00; }
+.deuda .rojo { color: var(--vencido); }
+.deuda-acciones { display: flex; gap: 8px; margin-bottom: 8px; }
+.deuda-acciones button { flex: 1; }
+.deuda-titulo { font-size: 1.05rem; margin: 18px 0 8px; }
+.deuda #buscar-remito { margin: 0 0 10px; }
+.remito { background: var(--blanco); border: 1px solid var(--borde); border-left-width: 8px; border-radius: 12px; padding: 12px 14px; display: grid; gap: 6px; }
+.remito.estado-pagado { border-left-color: var(--pagado); }
+.remito.estado-a_pagar { border-left-color: var(--a_pagar); }
+.cifras { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 2px 0; }
+.cifras div { background: var(--fondo); border-radius: 10px; padding: 6px 10px; min-width: 0; }
+.cifras dt { font-size: .75rem; color: var(--suave); }
+.cifras dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+.remito-botones { display: flex; flex-wrap: wrap; gap: 6px; }
+.remito-botones button { flex: 1 1 auto; min-height: 42px; padding: 6px 12px; font-size: .92rem; }
+.remito-pagos li { align-items: start; }
+.remito-pagos small { display: block; color: var(--suave); font-weight: 400; overflow-wrap: anywhere; }
+.remito-pagos small.verde { color: var(--pagado); font-weight: 600; }
+.deuda-totales { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; background: #fbf1e6; border: 1px solid var(--borde); border-radius: 12px; padding: 12px; margin-top: 12px; }
+.deuda-totales strong { grid-column: 1 / -1; }
+.deuda-totales span { display: block; font-size: .75rem; color: var(--suave); }
+.deuda-totales b { overflow-wrap: anywhere; }
+.vista-monto { min-height: 1.1em; margin: -6px 0 10px; color: #1b5e20; }
+#dlg-deuda .nota { margin-bottom: 10px; }
+.pagos small.aparte { display: block; color: var(--suave); font-size: .8rem; font-weight: 400; overflow-wrap: anywhere; }

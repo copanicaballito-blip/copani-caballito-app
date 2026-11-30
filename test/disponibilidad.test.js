@@ -163,7 +163,8 @@ test("errores del plan: no se puede registrar nada raro ni pasarse de lo disponi
   assert.match(e({ nada: { fuente: "mp", monto: 1 } }), /ya no está pendiente/);
   assert.match(e({ luz: { fuente: "", monto: 38000 } }), /Elegí con qué se paga “Luz”/);
   assert.match(e({ luz: { fuente: "mp", monto: 0 } }), /Escribí cuánto se paga de “Luz”/);
-  assert.match(e({ luz: { fuente: "mp", monto: 1.5 } }), /Escribí cuánto se paga de “Luz”/);
+  assert.match(e({ luz: { fuente: "mp", monto: 1.555 } }), /Escribí cuánto se paga de “Luz”/); // más de 2 decimales
+  assert.equal(e({ luz: { fuente: "mp", monto: 1.5 } }), null); // con centavos sí
   assert.match(e({ luz: { fuente: "mp", monto: 38001 } }), /supera su saldo \(\$ 38\.000\)/);
   // Dos gastos que juntos se pasan de Mercado Pago (100.000): 38.000 + 70.000
   const demasiado = e({ luz: { fuente: "mp", monto: 38000 }, pro: { fuente: "mp", monto: 70000 } });

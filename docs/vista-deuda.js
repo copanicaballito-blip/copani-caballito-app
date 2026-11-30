@@ -1,0 +1,226 @@
+// Solapa "Deuda Copani": arma el HTML a partir del estado (app.js dibuja y atiende los toques). Sin DOM: se prueba en Node.
+//
+//  1. Arriba, grande, la DEUDA con Copani (la cargada menos los excedentes de pagos posteriores) y sus botones
+//     "Cargar deuda" y "Extraer reporte" (PDF).
+//  2. "Cargar remito" y "Cargar pago". Un pago descuenta el remito más reciente con saldo (se puede elegir otro) y lo que
+//     sobra baja la deuda congelada. Cada remito también aparece en Gastos, con vencimiento a los 7 días y estado "A pagar".
+//  3. Detalle de remitos (Pagado en verde / Pendiente en naranja), con buscador, y los totales al pie.
+import {
+  COMO_SE_PAGO, ETIQUETAS_COMO_SE_PAGO, aCentavos, coincideRemito, esMonto, etiquetaComoSePago, formatoFecha, formatoPesosCentavos,
+  numeroConComa, parseMonto, remitoParaPagar, resumenDeuda, resumenRemitos, textoVencimiento,
+} from "./logica.js";
+
+const esc = (texto) =>
+  String(texto).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const $ = formatoPesosCentavos;
+
+/** "Cargada al 14/11/2026: $ 37.912.714,47" (o el pedido de cargarla). */
+function textoCarga(deuda) {
+  return deuda
+    ? `Cargada al ${formatoFecha(deuda.fecha)}: ${$(deuda.monto)}`
+    : "Todavía no cargaste la deuda. Tocá “Cargar deuda”.";
+}
+
+/** La parte de arriba: deuda, excedentes y saldo de remitos, con los botones. */
+function htmlCabecera(deuda, detalles) {
+  const d = resumenDeuda(deuda, detalles);
+  const r = resumenRemitos(detalles);
+  const aFavor = d.actual !== null && d.actual <= 0;
+  return `
+    <section class="deuda-hero" aria-label="Deuda con Copani">
+      <span class="deuda-rotulo">Deuda con Copani</span>
+      <strong class="deuda-monto${aFavor ? " favor" : ""}" id="deuda-actual">${d.actual === null ? "—" : $(d.actual)}</strong>
+      <small>${esc(textoCarga(deuda))}</small>
+      <div class="deuda-botones">
+        <button type="button" data-deuda="reporte">Extraer reporte</button>
+        <button type="button" class="primario" data-deuda="cargar-deuda">Cargar deuda</button>
+      </div>
+    </section>
+    <section class="resumen dos" aria-label="Resumen de remitos">
+      <div class="dato"><span>Excedentes aplicados</span><strong class="${d.excedentes > 0 ? "verde" : ""}">${$(d.excedentes)}</strong><small>Pagos de más sobre remitos</small></div>
+      <div class="dato${r.saldo > 0 ? " naranja" : ""}"><span>Saldo pendiente remitos</span><strong>${$(r.saldo)}</strong><small>${r.conSaldo} ${r.conSaldo === 1 ? "remito" : "remitos"} con saldo</small></div>
+    </section>
+    <div class="deuda-acciones">
+      <button type="button" class="primario" data-deuda="cargar-remito">+ Cargar remito</button>
+      <button type="button" data-deuda="cargar-pago">Cargar pago</button>
+    </div>`;
+}
+
+/** Los pagos de un remito (se ven al tocar "Detalle"), cada uno con su forma, nota y, si lo hubo, su excedente. */
+function htmlPagosDeRemito(d) {
+  const filas = [];
+  if (d.manual > 0) {
+    filas.push(`<li><span>Marcado como pagado<small>Sin pagos cargados (se marcó “Pagado” en Gastos)</small></span><strong>${$(d.manual)}</strong><span></span></li>`);
+  }
+  for (const p of d.pagos) {
+    const partes = [etiquetaComoSePago(p.forma), p.nota].filter(Boolean).map(esc).join(" · ");
+    const sobra = p.excedente > 0 ? `<small class="verde">Excedente ${$(p.excedente)}: baja la deuda</small>` : "";
+    filas.push(`
+      <li><span>${formatoFecha(p.fecha)}${partes ? `<small>${partes}</small>` : ""}${sobra}</span><strong>${$(p.monto)}</strong>
+      <button type="button" data-deuda="quitar-pago" data-rid="${esc(d.id)}" data-indice="${p.indice}" aria-label="Quitar el pago del ${formatoFecha(p.fecha)} del remito ${esc(d.nro)}">Quitar</button></li>`);
+  }
+  return filas.length
+    ? `<ul class="pagos remito-pagos">${filas.join("")}</ul>`
+    : `<p class="nota">Todavía no tiene pagos cargados.</p>`;
+}
+
+/** Un remito: número, fechas, estado (Pagado verde / Pendiente naranja), cifras y botones. */
+export function htmlRemito(d, { abierto = false, hoy } = {}) {
+  const pagado = d.estado === "pagado";
+  const clase = pagado ? "pagado" : "a_pagar";
+  const rel = pagado || !hoy ? "" : textoVencimiento(d.gasto, hoy);
+  const cantidad = d.pagos.length + (d.manual > 0 ? 1 : 0);
+  return `
+    <li class="remito estado-${clase}" data-remito="${esc(d.id)}">
+      <div class="fila"><span class="desc">Remito ${esc(d.nro)}</span><span class="badge estado-${clase}">${pagado ? "Pagado" : "Pendiente"}</span></div>
+      <div class="fecha">${formatoFecha(d.fecha)} · vence ${formatoFecha(d.vence)}${rel ? ` · <b${rel.startsWith("Venció") ? ' class="rojo"' : ""}>${esc(rel)}</b>` : ""}</div>
+      <dl class="cifras">
+        <div><dt>Importe</dt><dd>${$(d.importe)}</dd></div>
+        <div><dt>Pago</dt><dd>${$(d.pago)}</dd></div>
+        <div><dt>Excedente</dt><dd class="${d.excedente > 0 ? "verde" : ""}">${d.excedente > 0 ? $(d.excedente) : "—"}</dd></div>
+        <div><dt>Saldo pendiente</dt><dd class="${d.saldo > 0 ? "naranja" : ""}">${d.saldo > 0 ? $(d.saldo) : "—"}</dd></div>
+      </dl>
+      <div class="remito-botones">
+        <button type="button" class="primario" data-deuda="pago-remito" data-rid="${esc(d.id)}">+ Pago</button>
+        <button type="button" data-deuda="detalle" data-rid="${esc(d.id)}" aria-expanded="${abierto}">Detalle (${cantidad})</button>
+        <button type="button" data-deuda="editar-remito" data-rid="${esc(d.id)}" aria-label="Editar el remito ${esc(d.nro)}">Editar</button>
+        <button type="button" class="peligro" data-deuda="eliminar-remito" data-rid="${esc(d.id)}" aria-label="Eliminar el remito ${esc(d.nro)}">Eliminar</button>
+      </div>
+      ${abierto ? htmlPagosDeRemito(d) : ""}
+    </li>`;
+}
+
+/** La lista de remitos (la más nueva arriba), ya filtrada por lo escrito en el buscador, y el cartel de "sin resultados". */
+export function htmlListaRemitos(detalles, { busqueda = "", abiertos = new Set(), hoy } = {}) {
+  if (!detalles.length) return `<p class="vacio">Todavía no hay remitos. Tocá “+ Cargar remito” cuando llegue un pedido.</p>`;
+  const visibles = [...detalles].reverse().filter((d) => coincideRemito(d, busqueda));
+  if (!visibles.length) return `<p class="vacio">No hay remitos que coincidan con la búsqueda.</p>`;
+  return `<ul class="lista remitos">${visibles.map((d) => htmlRemito(d, { abierto: abiertos.has(d.id), hoy })).join("")}</ul>`;
+}
+
+/** Los totales de todos los remitos (no cambian con el buscador). */
+export function htmlTotalesRemitos(detalles) {
+  const r = resumenRemitos(detalles);
+  return `
+    <div class="deuda-totales" aria-label="Totales de remitos">
+      <strong>${r.cantidad} ${r.cantidad === 1 ? "remito" : "remitos"}</strong>
+      <div><span>Importe</span><b>${$(r.importe)}</b></div>
+      <div><span>Pagado</span><b>${$(r.pago)}</b></div>
+      <div><span>Excedente</span><b class="${r.excedente > 0 ? "verde" : ""}">${$(r.excedente)}</b></div>
+      <div><span>Saldo</span><b class="${r.saldo > 0 ? "naranja" : ""}">${$(r.saldo)}</b></div>
+    </div>`;
+}
+
+/**
+ * La solapa entera. `busqueda` y `abiertos` (ids de remitos con el detalle desplegado) los guarda app.js.
+ * La lista y los totales van en `data-vivo` para poder redibujarlos mientras se escribe sin tocar el buscador.
+ */
+export function htmlDeuda({ deuda, detalles, busqueda = "", abiertos = new Set(), hoy }) {
+  return `
+    <div class="deuda">
+      ${htmlCabecera(deuda, detalles)}
+      <h2 class="deuda-titulo">Detalle de remitos</h2>
+      <input id="buscar-remito" type="search" placeholder="Buscar por número, fecha o importe…" autocomplete="off" enterkeyhint="search" aria-label="Buscar remitos" value="${esc(busqueda)}">
+      <div data-vivo="remitos">${htmlListaRemitos(detalles, { busqueda, abiertos, hoy })}</div>
+      <div data-vivo="totales-remitos">${detalles.length ? htmlTotalesRemitos(detalles) : ""}</div>
+    </div>`;
+}
+
+// ---- Formularios (se muestran en el cuadro #dlg-deuda) ---------------------------------------
+
+/** Lo que se lee de un monto escrito, para mostrarlo ya formateado y evitar errores de coma/punto. */
+export function textoVistaMonto(texto) {
+  const t = String(texto ?? "").trim();
+  if (!t) return "";
+  const valor = parseMonto(t);
+  return valor === null ? "No se entiende el monto: usá solo números, con coma para los centavos." : `Se carga como ${$(valor)}`;
+}
+
+const campoMonto = (nombre, valor, rotulo, placeholder) => `
+  <label>${rotulo}
+    <input name="${nombre}" inputmode="decimal" autocomplete="off" placeholder="${esc(placeholder)}" value="${esc(valor)}" data-vista="${nombre}" required>
+  </label>
+  <p class="nota vista-monto" data-vista-de="${nombre}" aria-live="polite">${esc(textoVistaMonto(valor))}</p>`;
+
+/** "Cargar deuda": el monto total (editable, con la deuda actual) y la fecha a la que corresponde. */
+export function htmlFormDeuda({ deuda, hoy }) {
+  return `
+    <form id="form-deuda" novalidate>
+      <h2>Cargar deuda</h2>
+      <p class="nota">Reemplaza el monto de la deuda con Copani. Cargala tal como figura en el último resumen que te pasaron: los pagos de más (excedentes) hechos desde esa fecha en adelante se descuentan solos.</p>
+      ${campoMonto("monto", deuda ? numeroConComa(deuda.monto, { siempreDecimales: true }) : "", "Monto total de la deuda ($)", "Ej. 37.912.714,47")}
+      <label>Fecha de la deuda
+        <input name="fecha" type="date" value="${esc(deuda?.fecha ?? hoy)}" required>
+      </label>
+      <p class="error" id="error-deuda" role="alert"></p>
+      <div class="acciones">
+        <button type="button" data-deuda="cancelar">Cancelar</button>
+        <button class="primario">Guardar deuda</button>
+      </div>
+    </form>`;
+}
+
+/** "Cargar remito" (o "Editar remito" si viene `detalle`): Nro., fecha e importe. */
+export function htmlFormRemito({ detalle = null, hoy }) {
+  return `
+    <form id="form-remito" novalidate data-rid="${esc(detalle?.id ?? "")}">
+      <h2>${detalle ? `Editar remito ${esc(detalle.nro)}` : "Cargar remito"}</h2>
+      <label>Nro. de remito
+        <input name="nro" maxlength="20" autocomplete="off" placeholder="Ej. 189 (vacío = N/A)" value="${esc(detalle?.nro === "N/A" ? "" : detalle?.nro ?? "")}">
+      </label>
+      <label>Fecha del remito
+        <input name="fecha" type="date" value="${esc(detalle?.fecha ?? hoy)}" required>
+      </label>
+      ${campoMonto("importe", detalle ? numeroConComa(detalle.importe, { siempreDecimales: true }) : "", "Importe ($)", "Ej. 98.640,00")}
+      <p class="nota">${detalle
+        ? "Si cambiás la fecha, el vencimiento pasa a ser 7 días después de la nueva fecha. Los pagos cargados no se tocan."
+        : "Se agrega también a Gastos, con vencimiento 7 días después de la fecha del remito y estado “A pagar”."}</p>
+      <p class="error" id="error-remito" role="alert"></p>
+      <div class="acciones">
+        <button type="button" data-deuda="cancelar">Cancelar</button>
+        <button class="primario">${detalle ? "Guardar cambios" : "Cargar remito"}</button>
+      </div>
+    </form>`;
+}
+
+/** Lo que pasa con un pago, escrito en palabras (se muestra mientras se escribe el monto). */
+export function textoVistaPago(detalle, monto) {
+  if (!esMonto(monto) || monto <= 0) return "Escribí el monto para ver cómo se aplica.";
+  const aplicado = Math.min(monto, detalle.saldo);
+  const sobra = aCentavos(monto - aplicado);
+  const queda = aCentavos(detalle.saldo - aplicado);
+  if (detalle.saldo === 0) return `El remito ${detalle.nro} ya está pagado: los ${$(monto)} se descuentan de la deuda congelada.`;
+  const alRemito = `Se aplican ${$(aplicado)} al remito ${detalle.nro}${queda > 0 ? ` y le quedan ${$(queda)} de saldo.` : ": queda pagado."}`;
+  return sobra > 0 ? `${alRemito} Sobran ${$(sobra)}: se descuentan de la deuda congelada.` : alRemito;
+}
+
+/** "Cargar pago": a qué remito (por defecto el más reciente con saldo), fecha, monto, cómo se pagó y una nota. */
+export function htmlFormPago({ detalles, idSel = null, hoy }) {
+  const elegido = detalles.find((d) => d.id === idSel) ?? remitoParaPagar(detalles);
+  const opciones = [...detalles].reverse().map((d) => `
+    <option value="${esc(d.id)}"${d.id === elegido?.id ? " selected" : ""}>${esc(`Remito ${d.nro} · ${formatoFecha(d.fecha).slice(0, 5)} · ${d.saldo > 0 ? `saldo ${$(d.saldo)}` : "pagado"}`)}</option>`).join("");
+  return `
+    <form id="form-pago-remito" novalidate>
+      <h2>Cargar pago</h2>
+      <label>Remito
+        <select name="remito" data-vista="remito">${opciones}</select>
+      </label>
+      <label>Fecha del pago
+        <input name="fecha" type="date" value="${esc(hoy)}" required>
+      </label>
+      ${campoMonto("monto", "", "Monto del pago ($)", "Ej. 98.640,00")}
+      <label>Cómo se pagó
+        <select name="forma"><option value="">Sin definir</option>${COMO_SE_PAGO.map((k) => `<option value="${k}">${esc(ETIQUETAS_COMO_SE_PAGO[k])}</option>`).join("")}</select>
+      </label>
+      <label>Nota (opcional)
+        <input name="nota" maxlength="120" autocomplete="off" placeholder="Ej. Informado a Carolina 15/11">
+      </label>
+      <p class="nota" id="vista-pago" aria-live="polite">${esc(elegido ? textoVistaPago(elegido, null) : "")}</p>
+      <p class="error" id="error-pago-remito" role="alert"></p>
+      <div class="acciones">
+        <button type="button" data-deuda="cancelar">Cancelar</button>
+        <button class="primario">Registrar pago</button>
+      </div>
+    </form>`;
+}

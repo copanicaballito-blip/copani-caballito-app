@@ -17,11 +17,16 @@ service cloud.firestore {
 
     // formaPago y rubro son opcionales. El rubro solo se valida como texto corto (la lista de rubros
     // vive en la app), así agregar un rubro nuevo no obliga a republicar las reglas.
+    // Los montos pueden tener centavos (`is number` acepta enteros y decimales). Un REMITO de Deuda Copani es un gasto
+    // con tres campos más, opcionales: `remito` (número), `fechaRemito` y `cargadoEn` (cuándo se cargó, para ordenarlos).
     function gastoValido(g) {
-      return g.keys().hasOnly(["descripcion", "monto", "fechaPago", "estado", "pagos", "formaPago", "rubro"])
+      return g.keys().hasOnly(["descripcion", "monto", "fechaPago", "estado", "pagos", "formaPago", "rubro", "remito", "fechaRemito", "cargadoEn"])
         && g.get("rubro", "") is string && g.get("rubro", "").size() <= 40
+        && g.get("remito", "") is string && g.get("remito", "").size() <= 20
+        && g.get("fechaRemito", "2000-01-01") is string && g.get("fechaRemito", "2000-01-01").matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+        && g.get("cargadoEn", "") is string && g.get("cargadoEn", "").size() <= 40
         && g.descripcion is string && g.descripcion.size() > 0 && g.descripcion.size() <= 120
-        && g.monto is int && g.monto >= 0
+        && g.monto is number && g.monto >= 0
         && g.fechaPago is string && g.fechaPago.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
         && g.estado in ["estimado", "a_pagar", "pagado"]
         && g.get("formaPago", "sin_definir") in ["sin_definir", "manual_mp", "debito_mp", "manual_galicia", "debito_galicia", "efectivo"]
@@ -65,14 +70,24 @@ service cloud.firestore {
     }
 
     // Disponibilidad (solapa "Disponibilidad y Pagos"): un solo documento, "actual", con lo que hay en cada lugar.
-    // Los campos son opcionales (la app guarda de a uno) pero, si están, son enteros >= 0.
+    // Los campos son opcionales (la app guarda de a uno) pero, si están, son números (con centavos) >= 0.
     function disponibilidadValida(d) {
       return d.keys().hasOnly(["mp", "mp_futuro", "galicia", "efectivo", "actualizadoEn", "por"])
-        && d.get("mp", 0) is int && d.get("mp", 0) >= 0
-        && d.get("mp_futuro", 0) is int && d.get("mp_futuro", 0) >= 0
-        && d.get("galicia", 0) is int && d.get("galicia", 0) >= 0
-        && d.get("efectivo", 0) is int && d.get("efectivo", 0) >= 0
+        && d.get("mp", 0) is number && d.get("mp", 0) >= 0
+        && d.get("mp_futuro", 0) is number && d.get("mp_futuro", 0) >= 0
+        && d.get("galicia", 0) is number && d.get("galicia", 0) >= 0
+        && d.get("efectivo", 0) is number && d.get("efectivo", 0) >= 0
         && d.get("actualizadoEn", "") is string && d.get("actualizadoEn", "").size() <= 40
+        && d.get("por", "") is string && d.get("por", "").size() <= 120;
+    }
+
+    // Deuda Copani: la deuda congelada con el proveedor principal. Un solo documento, "copani": monto (con centavos), la
+    // fecha a la que corresponde y quién/cuándo la cargó. Cargar una deuda nueva reemplaza la anterior.
+    function deudaValida(d) {
+      return d.keys().hasOnly(["monto", "fecha", "cargadoEn", "por"])
+        && d.monto is number && d.monto >= 0
+        && d.fecha is string && d.fecha.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+        && d.get("cargadoEn", "") is string && d.get("cargadoEn", "").size() <= 40
         && d.get("por", "") is string && d.get("por", "").size() <= 120;
     }
 
@@ -84,7 +99,7 @@ service cloud.firestore {
         && e.creadoEn is string && e.creadoEn.size() <= 40
         && e.descripcion is string && e.descripcion.size() <= 120
         && e.fechaPago is string && e.fechaPago.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-        && e.montoGasto is int && e.monto is int && e.monto > 0 && e.saldo is int && e.saldo >= 0
+        && e.montoGasto is number && e.monto is number && e.monto > 0 && e.saldo is number && e.saldo >= 0
         && e.get("por", "") is string && e.get("por", "").size() <= 120;
     }
 
@@ -128,6 +143,13 @@ service cloud.firestore {
     match /disponibilidad/{id} {
       allow read: if permitido();
       allow create, update: if permitido() && id == "actual" && disponibilidadValida(request.resource.data);
+      allow delete: if false;
+    }
+
+    // La deuda congelada con Copani: la leen y la cargan todas las personas autorizadas.
+    match /deuda/{id} {
+      allow read: if permitido();
+      allow create, update: if permitido() && id == "copani" && deudaValida(request.resource.data);
       allow delete: if false;
     }
 

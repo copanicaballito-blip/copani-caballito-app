@@ -29,7 +29,13 @@ test("parseMonto acepta puntos, signo $ y coma; rechaza lo que no es número", (
   assert.equal(parseMonto("15000"), 15000);
   assert.equal(parseMonto("15.000"), 15000);
   assert.equal(parseMonto("$ 2.500"), 2500);
-  assert.equal(parseMonto("1500,50"), 1501);
+  assert.equal(parseMonto("1500,50"), 1500.5);
+  assert.equal(parseMonto("1.077.271,20"), 1077271.2);
+  assert.equal(parseMonto("10,555"), 10.56, "más de 2 decimales se redondea a centavos");
+  assert.equal(parseMonto("37912714.47"), 37912714.47, "punto decimal (teclado en inglés): 1 o 2 cifras al final");
+  assert.equal(parseMonto("100.5"), 100.5);
+  assert.equal(parseMonto("1.500"), 1500, "pero 3 cifras después del punto son miles");
+  assert.equal(parseMonto("1.500.000"), 1500000);
   assert.equal(parseMonto(""), null);
   assert.equal(parseMonto("abc"), null);
   assert.equal(parseMonto("-5"), null);
@@ -121,7 +127,9 @@ test("validarGasto", () => {
   assert.equal(validarGasto(ok), null);
   assert.match(validarGasto({ ...ok, descripcion: "  " }), /descripción/);
   assert.match(validarGasto({ ...ok, monto: null }), /monto/);
-  assert.match(validarGasto({ ...ok, monto: 1.5 }), /monto/);
+  assert.equal(validarGasto({ ...ok, monto: 1.5 }), null, "los centavos son válidos");
+  assert.match(validarGasto({ ...ok, monto: 1.555 }), /monto/);
+  assert.match(validarGasto({ ...ok, monto: -1 }), /monto/);
   assert.match(validarGasto({ ...ok, fechaPago: "2026-02-31" }), /fecha/);
   assert.match(validarGasto({ ...ok, estado: "vencido" }), /estado/);
 });

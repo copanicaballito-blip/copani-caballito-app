@@ -123,7 +123,7 @@ const BORDES = [
   '<border><left/><right/><top style="thin"><color auto="1"/></top><bottom/><diagonal/></border>', // 1 línea arriba
 ];
 const FORMATOS = { fecha: 164, moneda: 165 };
-const CODIGOS_FORMATO = { 164: "dd/mm/yyyy", 165: '"$"\\ #,##0' };
+const CODIGOS_FORMATO = { 164: "dd/mm/yyyy", 165: '"$"\\ #,##0.00' };
 
 // nombre -> { fuente, relleno, borde, formato, ajustar }
 const ESTILOS = {

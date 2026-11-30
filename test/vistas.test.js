@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { htmlConfirmarPagos, htmlDisponibilidad, partesVivas, conPuntos } from "../docs/vista-disponibilidad.js";
 import { htmlConfig, htmlEstadoVersion, htmlNotificaciones } from "../docs/vista-config.js";
-import { agregarPago, gastosAPagar, hoyISO, pagosDelPlan } from "../docs/logica.js";
+import { agregarPago, crearRemito, gastosAPagar, hoyISO, pagosDelPlan, remitosDe } from "../docs/logica.js";
+import { htmlDeuda, htmlFormDeuda, htmlFormPago, htmlFormRemito, htmlListaRemitos, htmlTotalesRemitos, textoVistaMonto, textoVistaPago } from "../docs/vista-deuda.js";
 
 const HOY = "2026-12-10";
 const g = (id, descripcion, monto, fechaPago, extra = {}) => ({ id, descripcion, monto, fechaPago, estado: "a_pagar", pagos: [], ...extra });
@@ -135,4 +136,92 @@ test("Configuración: la sección Notificaciones está con cuenta (nube) y no en
   assert.ok(nube.indexOf("Notificaciones") < nube.indexOf("Acerca de la app"));
   const demo = htmlConfig({ modo: "demo", email: "demo", puedeCambiarEmail: false, version, estadoVersion: { hay: "al-dia" } });
   assert.ok(!demo.includes('id="cfg-notif"'));
+});
+
+// ---- Deuda Copani ------------------------------------------------------------------------------
+
+const remitoDe = (id, nro, fecha, importe, pagos = []) =>
+  pagos.reduce((x, p) => agregarPago(x, p), { id, ...crearRemito({ nro, fecha, importe }, `2026-11-20T10:00:0${id.length}Z`) });
+const REMITOS = remitosDe([
+  remitoDe("a", MALO, "2026-11-02", 1077271.2, [{ fecha: "2026-11-14", monto: 500000, forma: "efectivo", nota: MALO }]),
+  remitoDe("bb", "195", "2026-11-03", 404300, [{ fecha: "2026-11-15", monto: 450000, forma: "transferencia" }]),
+  remitoDe("ccc", "207", "2026-11-14", 98640),
+]);
+const DEUDA = { monto: 37912714.47, fecha: "2026-11-14" };
+
+test("Deuda Copani: arriba la deuda grande con 'Cargada al…', excedentes, saldo y los botones", () => {
+  const html = htmlDeuda({ deuda: DEUDA, detalles: REMITOS, hoy: "2026-11-30" });
+  assert.ok(!html.includes(">$ 37.912.714,47<"), "con un excedente de 45.700 la deuda grande ya no es la cargada");
+  assert.ok(html.includes(">$ 37.867.014,47<"), "deuda = cargada − excedentes (45.700)");
+  assert.ok(html.includes("Cargada al 14/11/2026: $ 37.912.714,47"));
+  assert.ok(html.includes("Excedentes aplicados") && html.includes("$ 45.700,00"));
+  assert.ok(html.includes("Saldo pendiente remitos") && html.includes("$ 675.911,20") && html.includes("2 remitos con saldo"));
+  for (const accion of ["reporte", "cargar-deuda", "cargar-remito", "cargar-pago"]) assert.ok(html.includes(`data-deuda="${accion}"`), accion);
+  assert.ok(!/\bundefined\b|NaN|\[object/.test(html));
+});
+
+test("Deuda Copani: sin deuda cargada muestra '—' y el pedido de cargarla; sin remitos explica qué hacer", () => {
+  const html = htmlDeuda({ deuda: null, detalles: [], hoy: "2026-11-30" });
+  assert.ok(html.includes(">—<") && html.includes("Todavía no cargaste la deuda"));
+  assert.ok(html.includes("Todavía no hay remitos"));
+  assert.ok(!html.includes("deuda-totales"));
+});
+
+test("Deuda Copani: cada remito muestra Pagado (verde) o Pendiente (naranja), sus cifras y escapa lo que escribe la gente", () => {
+  const html = htmlListaRemitos(REMITOS, { hoy: "2026-11-30" });
+  assert.ok(!html.includes("<img") && !html.includes('onerror="alert'), "el número de remito no se interpreta como HTML");
+  assert.ok(html.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
+  assert.equal((html.match(/badge estado-pagado/g) ?? []).length, 1, "el 195 está pagado (con excedente)");
+  assert.equal((html.match(/badge estado-a_pagar/g) ?? []).length, 2, "los otros dos, pendientes");
+  assert.ok(html.indexOf("Remito 207") < html.indexOf("Remito 195"), "el más nuevo primero");
+  assert.ok(html.includes("$ 45.700,00") && html.includes("$ 98.640,00") && html.includes("vence 21/11/2026"));
+  assert.ok(html.includes("Venció hace 9 días") && html.includes("Detalle (1)"));
+  assert.ok(!html.includes("remito-pagos"), "los pagos se ven solo con el detalle abierto");
+});
+
+test("Deuda Copani: el detalle abierto lista los pagos con forma, nota y excedente; el buscador filtra", () => {
+  const abierto = htmlListaRemitos(REMITOS, { abiertos: new Set(["bb"]), hoy: "2026-11-30" });
+  assert.ok(abierto.includes("remito-pagos") && abierto.includes("Transferencia") && abierto.includes("Excedente $ 45.700,00: baja la deuda"));
+  assert.ok(abierto.includes('data-deuda="quitar-pago" data-rid="bb" data-indice="0"'));
+  const conNota = htmlListaRemitos(REMITOS, { abiertos: new Set(["a"]), hoy: "2026-11-30" });
+  assert.ok(!conNota.includes("<img src=x") && conNota.includes("Efectivo"), "la nota del pago también se escapa");
+  assert.ok(htmlListaRemitos(REMITOS, { busqueda: "207" }).includes("Remito 207") && !htmlListaRemitos(REMITOS, { busqueda: "207" }).includes("Remito 195"));
+  assert.ok(htmlListaRemitos(REMITOS, { busqueda: "zzz" }).includes("No hay remitos que coincidan"));
+  assert.ok(!htmlListaRemitos(REMITOS, { hoy: "2026-11-30" }).includes('data-id='), "no usa data-id (lo usa la lista de Gastos para abrir un gasto)");
+});
+
+test("Deuda Copani: totales al pie", () => {
+  const html = htmlTotalesRemitos(REMITOS);
+  assert.ok(html.includes("3 remitos") && html.includes("$ 1.580.211,20") && html.includes("$ 950.000,00") && html.includes("$ 45.700,00") && html.includes("$ 675.911,20"));
+});
+
+test("Deuda Copani: formularios (deuda, remito nuevo y editado, pago)", () => {
+  const fd = htmlFormDeuda({ deuda: DEUDA, hoy: "2026-11-30" });
+  assert.ok(fd.includes('value="37.912.714,47"') && fd.includes('value="2026-11-14"') && fd.includes("Se carga como $ 37.912.714,47"));
+  assert.ok(htmlFormDeuda({ deuda: null, hoy: "2026-11-30" }).includes('value="2026-11-30"'));
+  const fr = htmlFormRemito({ hoy: "2026-11-30" });
+  assert.ok(fr.includes("Cargar remito") && fr.includes("vencimiento 7 días después") && fr.includes('data-rid=""'));
+  const fe = htmlFormRemito({ detalle: REMITOS[1], hoy: "2026-11-30" });
+  assert.ok(fe.includes("Editar remito 195") && fe.includes('value="404.300,00"') && fe.includes('data-rid="bb"'));
+  const feNA = htmlFormRemito({ detalle: { ...REMITOS[1], nro: "N/A" }, hoy: "2026-11-30" });
+  assert.ok(feNA.includes('name="nro" maxlength="20" autocomplete="off" placeholder="Ej. 189 (vacío = N/A)" value=""'), "N/A se muestra como vacío");
+  const fp = htmlFormPago({ detalles: REMITOS, hoy: "2026-11-30" });
+  assert.ok(/<option value="ccc" selected>Remito 207 · 14\/11 · saldo \$ 98\.640,00/.test(fp), "por defecto el más reciente con saldo");
+  assert.ok(fp.includes("Transferencia") && fp.includes("Efectivo") && fp.includes("Cheque") && fp.includes('name="nota"'));
+  assert.ok(/<option value="bb">Remito 195 · 03\/11 · pagado/.test(fp));
+  assert.ok(/<option value="a" selected>/.test(htmlFormPago({ detalles: REMITOS, idSel: "a", hoy: "2026-11-30" })), "con '+ Pago' queda elegido ese remito");
+});
+
+test("Deuda Copani: lo que se lee de un monto escrito y cómo se explica un pago", () => {
+  assert.equal(textoVistaMonto(""), "");
+  assert.equal(textoVistaMonto("37912714.47"), "Se carga como $ 37.912.714,47");
+  assert.equal(textoVistaMonto("1.500"), "Se carga como $ 1.500,00");
+  assert.match(textoVistaMonto("abc"), /No se entiende el monto/);
+  const [a, b, c] = REMITOS;
+  assert.equal(textoVistaPago(c, null), "Escribí el monto para ver cómo se aplica.");
+  assert.equal(textoVistaPago(c, 98640), "Se aplican $ 98.640,00 al remito 207: queda pagado.");
+  assert.equal(textoVistaPago(c, 40000), "Se aplican $ 40.000,00 al remito 207 y le quedan $ 58.640,00 de saldo.");
+  assert.equal(textoVistaPago(c, 100000), "Se aplican $ 98.640,00 al remito 207: queda pagado. Sobran $ 1.360,00: se descuentan de la deuda congelada.");
+  assert.equal(textoVistaPago(b, 1000), "El remito 195 ya está pagado: los $ 1.000,00 se descuentan de la deuda congelada.");
+  assert.ok(a.nro === MALO);
 });

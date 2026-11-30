@@ -73,6 +73,21 @@ Segunda solapa (abajo): sirve para decidir qué pagar hoy sabiendo con cuánta p
 3. **¿Qué pagás hoy?** Tildás los gastos que vas a pagar, elegís **cuánto** (puede ser una parte) y **con qué** (de qué lugar sale). Ves al instante cuánto te queda en cada lugar; si uno se pasa, se marca en rojo y no deja registrar. **Sugerir qué pagar** arma una propuesta: paga primero lo más atrasado, con la forma de pago de cada gasto, hasta donde alcance.
 4. **Registrar pagos:** pide confirmación, anota cada pago con la fecha de hoy (un gasto que se paga completo pasa a *Pagado*) y, si lo dejás tildado, **descuenta lo pagado de lo disponible**.
 
+## Deuda Copani
+
+Tercera solapa (abajo): seguimiento de la deuda con el proveedor principal, Cabaña San Ignacio (**Copani**).
+
+- **Deuda con Copani** (arriba, grande): el monto de la deuda congelada, con la fecha a la que corresponde ("Cargada al 14/11/2026").
+- **Cargar deuda:** un campo editable con el monto total y otro con la fecha. Reemplaza el monto anterior. Cargala como figura en el último resumen que te pasaron.
+- **Cargar remito:** número, fecha e importe (con centavos). Cada remito **también aparece en Gastos**, con vencimiento **7 días después de la fecha del remito** y estado **A pagar**.
+- **Cargar pago:** a qué remito (por defecto el **más reciente con saldo**; también hay un **+ Pago** en cada remito), fecha, monto, cómo se pagó (Efectivo, Transferencia, Cheque, Otro) y una nota. Si el pago es **mayor** que lo que faltaba del remito, la diferencia (**excedente**) **se descuenta de la deuda congelada**. Mientras escribís, la pantalla explica cómo se aplica.
+- **Detalle de remitos:** cada remito figura **Pagado** (verde) o **Pendiente** (naranja), con importe, pago, excedente y saldo; **Detalle** muestra sus pagos (con **Quitar**), y también se puede **Editar** o **Eliminar** (sale también de Gastos). Hay un buscador y los totales al pie.
+- **Extraer reporte:** descarga un **PDF** con la deuda, los remitos y el detalle de pagos (en iPhone se abre *Compartir* para guardarlo en Archivos).
+
+Los pagos de un remito son los pagos parciales de su gasto: también cuentan en *Disponibilidad y Pagos* y generan los avisos de pago.
+Los **excedentes** solo bajan la deuda si el pago tiene fecha igual o posterior a la de la deuda cargada (los anteriores ya estaban incluidos en el monto que se cargó).
+Desde esta versión los montos de toda la app admiten **centavos** (por ejemplo `1.077.271,20`).
+
 ## Configuración (engranaje)
 
 - **Cambiar contraseña:** pide la actual y la nueva dos veces.

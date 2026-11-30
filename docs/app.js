@@ -9,12 +9,18 @@ import {
   parseMonto, validarGasto, validarPago, venceHoy,
   FUENTES, gastosAPagar, fuentePorDefecto, sugerirPlan, limpiarPlan, errorDelPlan, pagosDelPlan,
   disponibleDespuesDePagar, resumenPlan, parseDisponible, disponiblesDe, eventoDePago, montoAlMarcarPagado,
+  esRemito, remitosDe, crearRemito, editarRemito, validarRemito, validarPagoRemito, pagoDeRemito, validarDeuda, etiquetaComoSePago,
+  formatoPesosCentavos, sumarDias, DIAS_VENCIMIENTO_REMITO, numeroConComa,
 } from "./logica.js";
+import {
+  htmlDeuda, htmlListaRemitos, htmlTotalesRemitos, htmlFormDeuda, htmlFormRemito, htmlFormPago, textoVistaMonto, textoVistaPago,
+} from "./vista-deuda.js";
 import { htmlDisponibilidad, htmlConfirmarPagos, partesVivas, conPuntos } from "./vista-disponibilidad.js";
 import { htmlConfig, htmlEstadoVersion, htmlNotificaciones } from "./vista-config.js";
 import { crearNotificaciones } from "./notificaciones.js";
 import { crearReporteXlsx, nombreArchivoReporte, fechaCorta } from "./reporte.js";
 import { TIPO_XLSX } from "./xlsx.js";
+import { TIPO_PDF, crearReporteDeudaPdf, nombreArchivoReporteDeuda } from "./reporte-deuda.js";
 import { VERSION, NUMERO, FECHA } from "./version.js";
 import { INTERVALO_MS, actualizarAhora, consultarVersion, hayVersionNueva } from "./actualizacion.js";
 
@@ -28,6 +34,7 @@ const dlgForm = $("#dlg-form");
 const dlgReportes = $("#dlg-reportes");
 const dlgConfig = $("#dlg-config");
 const dlgPagos = $("#dlg-pagos");
+const dlgDeuda = $("#dlg-deuda");
 const formGasto = $("#form-gasto");
 
 let datos = null;
@@ -54,9 +61,13 @@ let editando = null; // gasto que se está editando; null = gasto nuevo
 let buscando = false; // ¿está abierta la lupa?
 let busqueda = ""; // texto escrito en la lupa
 let rubroSel = ""; // filtro por rubro: "" = todos, SIN_RUBRO = sin rubro, o la clave de un rubro
-let pestana = "gastos"; // solapa abierta: "gastos" o "disponibilidad"
+let pestana = "gastos"; // solapa abierta: "gastos", "disponibilidad" o "deuda"
 let disp = null; // lo disponible en cada lugar (documento compartido); null = todavía no se cargó nada
 let errorDisp = null; // no es grave: si falla, lo demás sigue andando
+let deuda = null; // la deuda congelada con Copani ({ monto, fecha, ... }); null = todavía no se cargó
+let errorDeuda = null; // no es grave: si falla (reglas sin actualizar), los remitos igual se ven como gastos
+let busquedaRemitos = ""; // texto del buscador de remitos
+const remitosAbiertos = new Set(); // remitos con el detalle de pagos desplegado
 let plan = {}; // lo que se piensa pagar hoy: { [idGasto]: { fuente, monto } }
 let planDia = hoyISO(); // día al que corresponde el plan (al cambiar el día se borra)
 let escrito = {}; // lo que se está escribiendo en los campos de Disponibilidad (para no pisarlo al redibujar)
@@ -101,6 +112,10 @@ async function iniciar() {
     errorCierres = null;
     disp = null;
     errorDisp = null;
+    deuda = null;
+    errorDeuda = null;
+    busquedaRemitos = "";
+    remitosAbiertos.clear();
     escrito = {};
     puedeCambiarEmail = null;
     errorNotif = null;
@@ -166,6 +181,18 @@ async function iniciar() {
           render();
         },
       );
+      const dejarDeEscucharDeuda = datos.escucharDeuda(
+        (d) => {
+          deuda = d;
+          errorDeuda = null;
+          render();
+        },
+        (e) => {
+          console.error(e);
+          errorDeuda = e;
+          render();
+        },
+      );
       // Se registra a la persona por su identificador, para que cambiar el email de ingreso no le quite el acceso.
       datos.inscribirUsuario()
         .then((ok) => { puedeCambiarEmail = Boolean(ok); })
@@ -177,6 +204,7 @@ async function iniciar() {
         dejarDeEscucharRecurrentes();
         dejarDeEscucharCierres();
         dejarDeEscucharDisp();
+        dejarDeEscucharDeuda();
       };
     }
     render();
@@ -196,11 +224,12 @@ function textoAvisoReglas() {
   if (errorRecurrentes?.code === "permission-denied") faltan.push("los gastos recurrentes");
   if (errorCierres?.code === "permission-denied") faltan.push("los reportes de meses cerrados");
   if (errorDisp?.code === "permission-denied") faltan.push("los datos de Disponibilidad y Pagos");
+  if (errorDeuda?.code === "permission-denied") faltan.push("los datos de Deuda Copani");
   if (errorNotif?.code === "permission-denied" || errorEventos?.code === "permission-denied") faltan.push("los avisos de pagos y vencimientos");
   if (faltan.length) {
     return `Todavía no están habilitados ${faltan.join(" ni ")}: falta actualizar las reglas de Firebase (Firestore → Reglas). Lo demás funciona normal.`;
   }
-  const otro = errorRecurrentes ?? errorCierres ?? errorDisp ?? errorNotif ?? errorEventos;
+  const otro = errorRecurrentes ?? errorCierres ?? errorDisp ?? errorDeuda ?? errorNotif ?? errorEventos;
   return `No se pudieron cargar algunos datos (${otro?.code ?? otro?.message ?? "error desconocido"}).`;
 }
 
@@ -219,7 +248,7 @@ function render() {
   for (const boton of document.querySelectorAll("#pestanas [data-pestana]")) {
     boton.setAttribute("aria-selected", String(boton.dataset.pestana === pestana));
   }
-  const conAviso = hayLista && Boolean(errorRecurrentes || errorCierres || errorDisp || errorNotif || errorEventos);
+  const conAviso = hayLista && Boolean(errorRecurrentes || errorCierres || errorDisp || errorDeuda || errorNotif || errorEventos);
   $("#aviso-reglas").hidden = !conAviso;
   if (conAviso) $("#aviso-reglas").textContent = textoAvisoReglas();
   if (!usuario) return pintarLogin();
@@ -229,6 +258,7 @@ function render() {
     return;
   }
   if (enGastos) pintarLista();
+  else if (pestana === "deuda") pintarDeuda();
   else pintarDisponibilidad();
   if (detalleId) pintarDetalle();
   if (dlgReportes.open) pintarReportes();
@@ -440,6 +470,7 @@ function tarjeta(g, hoy, arrastradoDe) {
 }
 
 contenido.addEventListener("click", (ev) => {
+  if (pestana !== "gastos") return;
   if (ev.target.closest('[data-accion="ver-todos"]')) {
     mesSel = "todos";
     pintarLista();
@@ -466,7 +497,7 @@ contenido.addEventListener("click", (ev) => {
 });
 
 contenido.addEventListener("change", (ev) => {
-  if (ev.target.id !== "sel-mes") return;
+  if (pestana !== "gastos" || ev.target.id !== "sel-mes") return;
   mesSel = ev.target.value;
   pintarLista();
 });
@@ -507,7 +538,9 @@ function pintarDetalle() {
       <div><dt>Saldo a pagar</dt><dd>${formatoPesos(saldoDe(g))}</dd></div>
       <div><dt>Rubro</dt><dd>${esc(etiquetaRubro(g.rubro))}</dd></div>
       <div><dt>Forma de pago</dt><dd>${esc(etiquetaForma(g.formaPago))}</dd></div>
+      ${esRemito(g) ? `<div><dt>Remito</dt><dd>${esc(g.remito)} · ${formatoFecha(g.fechaRemito)}</dd></div>` : ""}
     </dl>
+    ${esRemito(g) ? `<p class="nota">Es un remito de Copani: sus pagos y la deuda se ven en la solapa “Deuda Copani” (ahí se puede pagar de más y descontarlo de la deuda).</p>` : ""}
     ${g.recurrente
       ? `<p class="nota repite">↻ Se repite todos los meses${serie?.hasta ? ` · termina en ${esc(nombreMes(serie.hasta))}` : ""}. Si lo editás, el cambio vale para este mes y los siguientes.</p>`
       : ""}
@@ -521,11 +554,11 @@ function pintarDetalle() {
     <h3>Pagos parciales</h3>
     ${pagos.length
       ? `<ul class="pagos">${pagos.map((p, i) => `
-          <li><span>${formatoFecha(p.fecha)}</span><strong>${formatoPesos(p.monto)}</strong>
+          <li><span>${formatoFecha(p.fecha)}${[etiquetaComoSePago(p.forma), p.nota].filter(Boolean).length ? `<small class="aparte">${[etiquetaComoSePago(p.forma), p.nota].filter(Boolean).map(esc).join(" · ")}</small>` : ""}</span><strong>${formatoPesos(p.monto)}</strong>
           <button type="button" data-quitar="${i}" aria-label="Quitar el pago del ${formatoFecha(p.fecha)}">Quitar</button></li>`).join("")}</ul>`
       : `<p class="nota">Todavía no hay pagos registrados.</p>`}
     <form id="form-pago" class="pago-form" novalidate>
-      <label>Monto del pago ($)<input id="pago-monto" inputmode="numeric" autocomplete="off" placeholder="Ej. 50000" value="${esc(montoEscrito)}"></label>
+      <label>Monto del pago ($)<input id="pago-monto" inputmode="decimal" autocomplete="off" placeholder="Ej. 50000" value="${esc(montoEscrito)}"></label>
       <label>Fecha<input id="pago-fecha" type="date" value="${esc(fechaEscrita)}"></label>
       <button class="primario">Registrar pago</button>
     </form>
@@ -551,6 +584,7 @@ function cerrarDialogos() {
   if (dlgForm.open) dlgForm.close();
   if (dlgConfig.open) dlgConfig.close();
   if (dlgPagos.open) dlgPagos.close();
+  if (dlgDeuda.open) dlgDeuda.close();
 }
 
 dlgDetalle.addEventListener("close", () => {
@@ -624,7 +658,8 @@ function abrirFormulario(gasto) {
   formGasto.fechaPago.min = esRecurrente ? `${gasto.mes}-01` : "";
   formGasto.fechaPago.max = esRecurrente ? `${gasto.mes}-${String(diasDelMes(gasto.mes)).padStart(2, "0")}` : "";
   formGasto.descripcion.value = gasto?.descripcion ?? "";
-  formGasto.monto.value = gasto ? String(gasto.monto) : "";
+  // Entero: "150000"; con centavos: "1.077.271,20" (así se lee de vuelta sin confundir la coma con el punto)
+  formGasto.monto.value = gasto ? (Number.isInteger(gasto.monto) ? String(gasto.monto) : numeroConComa(gasto.monto)) : "";
   formGasto.fechaPago.value = gasto?.fechaPago ?? hoyISO();
   formGasto.rubro.value = gasto?.rubro ?? "";
   formGasto.formaPago.value = gasto?.formaPago ?? "";
@@ -769,8 +804,8 @@ const esIOS = () =>
   /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 /** Entrega el archivo: en iPhone/iPad abre "Compartir" (para guardarlo en Archivos); en el resto, lo descarga. */
-async function entregarArchivo(nombre, bytes) {
-  const archivo = new File([bytes], nombre, { type: TIPO_XLSX });
+async function entregarArchivo(nombre, bytes, tipo = TIPO_XLSX) {
+  const archivo = new File([bytes], nombre, { type: tipo });
   if (esIOS() && navigator.canShare?.({ files: [archivo] })) {
     try {
       await navigator.share({ files: [archivo], title: nombre });
@@ -863,9 +898,9 @@ function guardarMesRecurrente(g) {
  * Deja anotado un pago (qué gasto, cuánto se pagó y cuánto saldo queda). De ahí sale la notificación "Pago registrado" o
  * "Cuenta saldada". Si no se puede anotar, el pago igual se guarda: solo falta la notificación (y se avisa con el cartel rojo).
  */
-function registrarPago(gasto, monto, saldo) {
+function registrarPago(gasto, monto, saldo, saldoAntes) {
   if (!(monto > 0) || !datos?.registrarEvento) return;
-  const evento = eventoDePago(gasto, { monto, saldo, ahora: new Date().toISOString(), por: usuario?.email });
+  const evento = eventoDePago(gasto, { monto, saldo, saldoAntes, ahora: new Date().toISOString(), por: usuario?.email });
   datos.registrarEvento(evento).catch((e) => {
     console.error(e);
     errorEventos = e;
@@ -1431,6 +1466,198 @@ $("#btn-notif-luego").addEventListener("click", () => {
   notif?.posponer();
   pintarAvisoNotif();
 });
+
+// ---- Deuda Copani ----------------------------------------------------------------------------
+// Ver docs/vista-deuda.js (cómo se ve) y "Deuda Copani" en docs/logica.js (las cuentas). Un remito es un gasto común con
+// `remito` y `fechaRemito`: se guarda en la colección de gastos (por eso también sale en Gastos con su vencimiento).
+
+function pintarDeuda() {
+  // Mientras se escribe en el buscador de remitos, el campo no pierde el foco ni el cursor al redibujar.
+  const activo = document.activeElement;
+  const enBuscador = activo?.id === "buscar-remito";
+  let cursor = null;
+  try { cursor = activo?.selectionStart ?? null; } catch { cursor = null; }
+
+  contenido.innerHTML = htmlDeuda({ deuda, detalles: remitosDe(gastos), busqueda: busquedaRemitos, abiertos: remitosAbiertos, hoy: hoyISO() });
+
+  if (enBuscador) {
+    const campo = $("#buscar-remito");
+    campo?.focus({ preventScroll: true });
+    try { if (cursor !== null) campo?.setSelectionRange(cursor, cursor); } catch { /* sin cursor */ }
+  }
+}
+
+/** Redibuja solo la lista de remitos (se usa mientras se escribe en el buscador). */
+function pintarListaRemitos() {
+  const detalles = remitosDe(gastos);
+  const lista = contenido.querySelector('[data-vivo="remitos"]');
+  if (lista) lista.innerHTML = htmlListaRemitos(detalles, { busqueda: busquedaRemitos, abiertos: remitosAbiertos, hoy: hoyISO() });
+}
+
+const remitoPorId = (id) => gastos.find((g) => g.id === id && esRemito(g));
+
+/** Abre el cuadro con el formulario que corresponda ("deuda", "remito" o "pago"). */
+function abrirDeuda(tipo, id = null) {
+  const hoy = hoyISO();
+  const detalles = remitosDe(gastos);
+  let html;
+  if (tipo === "deuda") {
+    html = htmlFormDeuda({ deuda, hoy });
+  } else if (tipo === "remito") {
+    const g = id ? remitoPorId(id) : null;
+    if (id && !g) return aviso("No se encontró ese remito. Puede que lo haya borrado otra persona.");
+    html = htmlFormRemito({ detalle: g ? detalles.find((d) => d.id === g.id) : null, hoy });
+  } else {
+    if (!detalles.length) return aviso("Primero cargá un remito.");
+    html = htmlFormPago({ detalles, idSel: id, hoy });
+  }
+  $("#deuda-cuerpo").innerHTML = html;
+  if (!dlgDeuda.open) dlgDeuda.showModal();
+  if (tipo === "pago") actualizarVistaPago();
+}
+
+/** Lo que dice debajo del monto del pago: a qué remito se aplica, cuánto sobra y cuánto baja la deuda. */
+function actualizarVistaPago() {
+  const f = $("#form-pago-remito");
+  if (!f) return;
+  const detalle = remitosDe(gastos).find((d) => d.id === f.remito.value);
+  const monto = parseMonto(f.monto.value);
+  $("#vista-pago").textContent = detalle ? textoVistaPago(detalle, monto) : "";
+}
+
+contenido.addEventListener("click", (ev) => {
+  if (pestana !== "deuda") return;
+  const boton = ev.target.closest("[data-deuda]");
+  if (!boton) return;
+  const id = boton.dataset.rid;
+  switch (boton.dataset.deuda) {
+    case "cargar-deuda": return abrirDeuda("deuda");
+    case "cargar-remito": return abrirDeuda("remito");
+    case "cargar-pago": return abrirDeuda("pago");
+    case "pago-remito": return abrirDeuda("pago", id);
+    case "editar-remito": return abrirDeuda("remito", id);
+    case "reporte": return descargarReporteDeuda(boton);
+    case "detalle":
+      if (remitosAbiertos.has(id)) remitosAbiertos.delete(id);
+      else remitosAbiertos.add(id);
+      return pintarDeuda();
+    case "quitar-pago": {
+      const g = remitoPorId(id);
+      if (g) guardar(quitarPago(g, Number(boton.dataset.indice)));
+      return;
+    }
+    case "eliminar-remito": {
+      const g = remitoPorId(id);
+      if (g && confirm(`¿Eliminar el remito ${g.remito}? También se borra de Gastos, con todos sus pagos. No se puede deshacer.`)) {
+        remitosAbiertos.delete(id);
+        datos.borrar(g.id).catch(falloAlGuardar);
+      }
+      return;
+    }
+    default:
+  }
+});
+
+contenido.addEventListener("input", (ev) => {
+  if (ev.target.id !== "buscar-remito") return;
+  busquedaRemitos = ev.target.value;
+  pintarListaRemitos();
+});
+
+dlgDeuda.addEventListener("click", (ev) => {
+  if (ev.target.closest('[data-deuda="cancelar"]')) dlgDeuda.close();
+});
+
+// Mientras se escribe un monto se muestra cómo se lee (para no equivocarse con la coma y el punto).
+dlgDeuda.addEventListener("input", (ev) => {
+  const t = ev.target;
+  const vista = t.dataset?.vista && dlgDeuda.querySelector(`[data-vista-de="${t.dataset.vista}"]`);
+  if (vista) vista.textContent = textoVistaMonto(t.value);
+  for (const error of dlgDeuda.querySelectorAll(".error")) error.textContent = "";
+  if (t.form?.id === "form-pago-remito") actualizarVistaPago();
+});
+dlgDeuda.addEventListener("change", (ev) => {
+  if (ev.target.name === "remito") actualizarVistaPago();
+});
+
+dlgDeuda.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  if (f.id === "form-deuda") return guardarDeudaCongelada(f);
+  if (f.id === "form-remito") return guardarRemito(f);
+  if (f.id === "form-pago-remito") return guardarPagoDeRemito(f);
+});
+
+function guardarDeudaCongelada(f) {
+  const nueva = { monto: parseMonto(f.monto.value), fecha: f.fecha.value };
+  const error = validarDeuda(nueva);
+  if (error) {
+    $("#error-deuda").textContent = error;
+    return;
+  }
+  datos.guardarDeuda(nueva).catch(falloAlGuardar);
+  dlgDeuda.close();
+  aviso(`Deuda cargada: ${formatoPesosCentavos(nueva.monto)} al ${formatoFecha(nueva.fecha)}.`);
+}
+
+function guardarRemito(f) {
+  const id = f.dataset.rid || null;
+  const entrada = { nro: f.nro.value, fecha: f.fecha.value, importe: parseMonto(f.importe.value) };
+  const error = validarRemito(entrada, gastos.filter(esRemito), id);
+  if (error) {
+    $("#error-remito").textContent = error;
+    return;
+  }
+  if (id) {
+    const g = remitoPorId(id);
+    if (!g) {
+      dlgDeuda.close();
+      return aviso("No se encontró ese remito. Puede que lo haya borrado otra persona.");
+    }
+    datos.guardar(editarRemito(g, entrada)).catch(falloAlGuardar);
+    aviso("Remito actualizado.");
+  } else {
+    datos.guardar(crearRemito(entrada, new Date().toISOString())).catch(falloAlGuardar);
+    aviso(`Remito cargado: vence el ${formatoFecha(sumarDias(entrada.fecha, DIAS_VENCIMIENTO_REMITO))} y ya figura en Gastos como “A pagar”.`);
+  }
+  dlgDeuda.close();
+}
+
+function guardarPagoDeRemito(f) {
+  const g = remitoPorId(f.remito.value);
+  if (!g) {
+    $("#error-pago-remito").textContent = "No se encontró ese remito. Cerrá este cuadro y volvé a elegirlo.";
+    return;
+  }
+  const pago = { monto: parseMonto(f.monto.value), fecha: f.fecha.value, forma: f.forma.value, nota: f.nota.value };
+  const error = validarPagoRemito(g, pago);
+  if (error) {
+    $("#error-pago-remito").textContent = error;
+    return;
+  }
+  // Todo se calcula antes de guardar: al guardar, la pantalla se redibuja con el remito ya cambiado.
+  const r = pagoDeRemito(g, pago);
+  registrarPago(g, pago.monto, r.saldo, saldoDe(g));
+  guardar(r.gasto);
+  dlgDeuda.close();
+  const sobra = r.excedente > 0 ? ` Sobraron ${formatoPesosCentavos(r.excedente)}: se descuentan de la deuda.` : "";
+  aviso(`Pago de ${formatoPesosCentavos(pago.monto)} cargado al remito ${g.remito}.${sobra}`);
+}
+
+/** "Extraer reporte": arma el PDF con lo que hay en este momento (deuda, remitos y pagos) y lo descarga o lo comparte. */
+async function descargarReporteDeuda(boton) {
+  boton.disabled = true;
+  try {
+    const ahora = new Date();
+    const bytes = crearReporteDeudaPdf({ deuda, detalles: remitosDe(gastos), ahora });
+    await entregarArchivo(nombreArchivoReporteDeuda(ahora), bytes, TIPO_PDF);
+  } catch (e) {
+    console.error(e);
+    aviso("No se pudo armar el PDF. Probá de nuevo.");
+  } finally {
+    boton.disabled = false;
+  }
+}
 
 // ---- Lupa: buscar y filtrar por rubro ------------------------------------------------------
 

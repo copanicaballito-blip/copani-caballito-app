@@ -33,3 +33,10 @@ test("sin dato de quién hizo el pago, el evento no lleva el campo `por` (Firest
   assert.ok(!("por" in e));
   assert.ok(Object.values(e).every((v) => v !== undefined));
 });
+
+test("un pago de más sobre una cuenta que ya estaba en 0 es un 'pago' (no vuelve a decir 'Cuenta saldada'), con centavos", () => {
+  const e = eventoDePago(gasto, { monto: 5000.5, saldo: 0, saldoAntes: 0, ahora: AHORA });
+  assert.equal(e.tipo, "pago");
+  assert.equal(e.monto, 5000.5);
+  assert.equal(eventoDePago(gasto, { monto: 300000, saldo: 0, saldoAntes: 300000, ahora: AHORA }).tipo, "saldada");
+});

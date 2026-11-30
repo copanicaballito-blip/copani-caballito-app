@@ -1,7 +1,7 @@
 {
-  "version": "154fedb86074",
-  "numero": "1.2.0",
-  "fecha": "2026-11-29",
+  "version": "e58abacf5fb9",
+  "numero": "1.3.0",
+  "fecha": "2026-11-30",
   "archivos": [
     "actualizacion.js",
     "app.js",
@@ -10,12 +10,16 @@
     "firebase-config.js",
     "index.html",
     "logica.js",
+    "logo-pdf.js",
     "manifest.webmanifest",
     "notificaciones.js",
+    "pdf.js",
+    "reporte-deuda.js",
     "reporte.js",
     "sw.js",
     "version.js",
     "vista-config.js",
+    "vista-deuda.js",
     "vista-disponibilidad.js",
     "xlsx.js"
   ]

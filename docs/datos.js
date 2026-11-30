@@ -7,6 +7,8 @@
 // donde sale su Excel; ver "Reporte mensual" en logica.js), `disponibilidad` (un solo documento, "actual", con lo
 // que hay en Mercado Pago, Mercado Pago Futuro, Galicia y Efectivo; lo ven y lo cargan todos) y `usuarios` (un
 // documento por persona, con su identificador, para que cambiar el email de ingreso no le quite el acceso).
+// `deuda` (un solo documento, "copani": la deuda congelada con el proveedor principal, con su fecha; ver "Deuda Copani" en
+// logica.js; los remitos son gastos comunes con dos campos más, no tienen colección propia).
 // Para las notificaciones push: `suscripciones` (un documento por dispositivo que las recibe), `eventos` (cada pago
 // registrado, que el programa de envío convierte en una notificación) y `config/push` (las claves de envío, se crean una vez).
 import { firebaseConfig } from "./firebase-config.js";
@@ -17,6 +19,7 @@ const CLAVE_DEMO = "copani-demo-gastos-v1";
 const CLAVE_DEMO_REC = "copani-demo-recurrentes-v1";
 const CLAVE_DEMO_CIERRES = "copani-demo-cierres-v1";
 const CLAVE_DEMO_DISP = "copani-demo-disponibilidad-v1";
+const CLAVE_DEMO_DEUDA = "copani-demo-deuda-v1";
 
 export async function crearDatos() {
   return firebaseConfig.apiKey ? crearNube() : crearDemo();
@@ -41,6 +44,7 @@ async function crearNube() {
   const coleccionRec = fs.collection(db, "recurrentes");
   const coleccionCierres = fs.collection(db, "cierres");
   const refDisponibilidad = fs.doc(db, "disponibilidad", "actual");
+  const refDeuda = fs.doc(db, "deuda", "copani");
   const coleccionEventos = fs.collection(db, "eventos");
   const lista = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const sinSesion = () => Object.assign(new Error("No hay una sesión iniciada"), { code: "auth/no-current-user" });
@@ -171,6 +175,15 @@ async function crearNube() {
         { merge: true },
       );
     },
+
+    // Deuda Copani: la deuda congelada ({ monto, fecha, cargadoEn, por }); un solo documento compartido
+    escucharDeuda(cb, cbError) {
+      return fs.onSnapshot(refDeuda, (snap) => cb(snap.exists() ? snap.data() : null), cbError);
+    },
+    /** Reemplaza la deuda por un monto y una fecha nuevos ({ monto, fecha }); guarda cuándo y quién la cargó. */
+    guardarDeuda({ monto, fecha }) {
+      return fs.setDoc(refDeuda, limpio({ monto, fecha, cargadoEn: new Date().toISOString(), por: a.currentUser?.email ?? "" }));
+    },
   };
 }
 
@@ -214,16 +227,19 @@ function crearDemo() {
   const guardadoRec = leer(CLAVE_DEMO_REC);
   const guardadoCierres = leer(CLAVE_DEMO_CIERRES);
   const guardadoDisp = leer(CLAVE_DEMO_DISP);
+  const guardadoDeuda = leer(CLAVE_DEMO_DEUDA);
   let gastos = guardadoGastos ? JSON.parse(guardadoGastos) : ejemplos();
   // Los ejemplos recurrentes solo aparecen la primera vez (si ya había gastos guardados, no se agregan).
   let series = guardadoRec ? JSON.parse(guardadoRec) : guardadoGastos ? [] : ejemplosRecurrentes();
   let cierres = guardadoCierres ? JSON.parse(guardadoCierres) : [];
   let disponibilidad = guardadoDisp ? JSON.parse(guardadoDisp) : null;
+  let deuda = guardadoDeuda ? JSON.parse(guardadoDeuda) : null;
 
   const oyentes = new Set();
   const oyentesRec = new Set();
   const oyentesCierres = new Set();
   const oyentesDisp = new Set();
+  const oyentesDeuda = new Set();
   const copia = (x) => JSON.parse(JSON.stringify(x));
   const cambiaron = () => {
     try {
@@ -231,6 +247,7 @@ function crearDemo() {
       localStorage.setItem(CLAVE_DEMO_REC, JSON.stringify(series));
       localStorage.setItem(CLAVE_DEMO_CIERRES, JSON.stringify(cierres));
       localStorage.setItem(CLAVE_DEMO_DISP, JSON.stringify(disponibilidad));
+      localStorage.setItem(CLAVE_DEMO_DEUDA, JSON.stringify(deuda));
     } catch {
       // sin almacenamiento: los datos de la demo viven solo mientras la página está abierta
     }
@@ -238,6 +255,7 @@ function crearDemo() {
     oyentesRec.forEach((cb) => cb(copia(series)));
     oyentesCierres.forEach((cb) => cb(copia(cierres.map((c) => ({ id: c.mes, ...c })))));
     oyentesDisp.forEach((cb) => cb(copia(disponibilidad)));
+    oyentesDeuda.forEach((cb) => cb(copia(deuda)));
   };
   const nuevoId = (prefijo) => `${prefijo}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
@@ -327,6 +345,16 @@ function crearDemo() {
     },
     async guardarDisponibilidad(parcial) {
       disponibilidad = { ...(disponibilidad ?? {}), ...copia(parcial), actualizadoEn: new Date().toISOString(), por: "demo" };
+      cambiaron();
+    },
+
+    escucharDeuda(cb) {
+      oyentesDeuda.add(cb);
+      cb(copia(deuda));
+      return () => oyentesDeuda.delete(cb);
+    },
+    async guardarDeuda({ monto, fecha }) {
+      deuda = { monto, fecha, cargadoEn: new Date().toISOString(), por: "demo" };
       cambiaron();
     },
   };
