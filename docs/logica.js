@@ -776,8 +776,9 @@ export function validarPago(gasto, pago) {
 //     `remito` (el número, "N/A" si no tiene) y `fechaRemito`. Así aparece en Gastos con su vencimiento (7 días después
 //     de la fecha del remito, estado "A pagar") y todo lo demás (Disponibilidad y Pagos, avisos, Excel) lo trata como
 //     cualquier gasto. Los pagos del remito son los pagos parciales del gasto, con "cómo se pagó" y una nota.
-// REGLA DE LOS PAGOS: un pago se REPARTE entre los remitos, del más reciente al más antiguo, cubriendo cada uno completo
-// (`repartirPago`); recién cuando no queda ninguno con saldo, lo que sobra (el "excedente") baja la deuda congelada.
+// REGLA DE LOS PAGOS: un pago se REPARTE entre los remitos, del más antiguo al más reciente, cubriendo cada uno completo
+// (`repartirPago`); recién cuando no queda ninguno con saldo, lo que sobra (el "excedente") baja la deuda congelada y se
+// anota en el remito más nuevo.
 // Solo cuentan los excedentes de pagos con fecha igual o posterior a la de la deuda cargada: los anteriores ya están
 // dentro del monto que se cargó.
 
@@ -939,10 +940,10 @@ export function pagosDeRemitos(detalles) {
 
 /**
  * Los remitos en el orden en que reciben un pago: primero el elegido (si todavía tiene saldo) y después los demás con saldo,
- * del más reciente al más antiguo. Sin elegir ninguno, es simplemente del más reciente al más antiguo.
+ * del MÁS ANTIGUO al más reciente. Sin elegir ninguno, es simplemente del más antiguo al más reciente.
  */
 export function ordenDePago(detalles, empezarPor = null) {
-  const conSaldo = [...detalles].sort(porAntiguedad).reverse().filter((d) => d.saldo > 0);
+  const conSaldo = [...detalles].sort(porAntiguedad).filter((d) => d.saldo > 0);
   const primero = conSaldo.find((d) => d.id === empezarPor);
   return primero ? [primero, ...conSaldo.filter((d) => d !== primero)] : conSaldo;
 }
@@ -965,29 +966,29 @@ function quitarTildes(texto) {
   return texto.normalize("NFD").replace(/[̀-ͯ]/g, "");
 }
 
-/** Si ya no queda ningún remito con saldo, el pago es todo excedente: va al elegido o al más reciente (nunca a uno marcado "Pagado" a mano). */
-function destinoDelExcedente(detalles, empezarPor) {
-  const aptos = [...detalles].sort(porAntiguedad).reverse().filter((d) => d.manual === 0);
-  return aptos.find((d) => d.id === empezarPor) ?? aptos[0] ?? null;
+/** A qué remito se anota el remanente de un pago (el excedente): el MÁS NUEVO (nunca uno marcado "Pagado" a mano sin pagos cargados). */
+function destinoDelExcedente(detalles) {
+  return [...detalles].sort(porAntiguedad).reverse().find((d) => d.manual === 0) ?? null;
 }
 
 /** Mensaje de error en español si el pago no se puede cargar, o null. `detalles` son los remitos (remitosDe). */
-export function validarPagoDeuda({ monto, fecha, forma, nota }, detalles, empezarPor = null) {
+export function validarPagoDeuda({ monto, fecha, forma, nota }, detalles) {
   if (!detalles.length) return "Primero cargá un remito.";
   if (!esMonto(monto) || monto <= 0) return "Escribí el monto del pago, por ejemplo 98640 o 98640,50.";
   if (!fechaValida(fecha)) return "Elegí la fecha del pago.";
   if (forma && !COMO_SE_PAGO.includes(forma)) return "Elegí cómo se pagó.";
   if (String(nota ?? "").trim().length > NOTA_MAX) return `La nota es muy larga (máximo ${NOTA_MAX} letras).`;
-  if (!ordenDePago(detalles).length && !destinoDelExcedente(detalles, empezarPor)) {
-    return "No hay ningún remito pendiente ni uno al que cargarle el pago de más (los marcados “Pagado” en Gastos no admiten pagos). Para bajar la deuda usá “Cargar deuda”.";
+  if (!destinoDelExcedente(detalles)) {
+    return "No hay ningún remito al que cargarle el pago (los marcados “Pagado” en Gastos no admiten pagos). Para bajar la deuda usá “Cargar deuda”.";
   }
   return null;
 }
 
 /**
- * REPARTE UN PAGO entre los remitos: cada uno se cubre completo, del más reciente al más antiguo (o empezando por `empezarPor`),
+ * REPARTE UN PAGO entre los remitos: cada uno se cubre completo, del MÁS ANTIGUO al más reciente (o empezando por `empezarPor`),
  * y lo que sobra de un remito pasa al siguiente, hasta que no quede ninguno con saldo. Recién el remanente baja la deuda
- * congelada: se anota como excedente en el último remito cubierto (si no había ninguno con saldo, en el elegido o el más reciente).
+ * congelada: se anota como excedente del remito MÁS NUEVO (si ya estaba cubierto por este pago, se suma a su parte; si estaba
+ * pagado, recibe una parte aparte). Así los remitos más antiguos quedan saldados y el remanente figura en el más nuevo.
  * Cada parte lleva el remito con su pago ya agregado (con `forma` y `nota`), cuánto se aplicó, el excedente y el saldo antes y después.
  * `detalles` son los remitos (remitosDe) y `pago` es { monto, fecha, forma?, nota? } (ya validado con validarPagoDeuda).
  */
@@ -1001,13 +1002,13 @@ export function repartirPago(detalles, { monto, fecha, forma, nota }, empezarPor
     resto = aCentavos(resto - aplicado);
   }
   if (resto > 0) {
-    const ultima = partes.at(-1);
-    if (ultima) {
-      ultima.excedente = resto;
-      ultima.parte = aCentavos(ultima.parte + resto);
-    } else {
-      const destino = destinoDelExcedente(detalles, empezarPor);
-      if (destino) partes.push({ detalle: destino, parte: resto, aplicado: 0, excedente: resto });
+    const destino = destinoDelExcedente(detalles);
+    const ya = destino && partes.find((p) => p.detalle.id === destino.id);
+    if (ya) {
+      ya.excedente = aCentavos(ya.excedente + resto);
+      ya.parte = aCentavos(ya.parte + resto);
+    } else if (destino) {
+      partes.push({ detalle: destino, parte: resto, aplicado: 0, excedente: resto });
     }
   }
   const pago = { fecha };

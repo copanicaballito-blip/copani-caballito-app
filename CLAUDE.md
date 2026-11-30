@@ -31,7 +31,7 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   se pagan y con qué lugar, y registrar los pagos.
 - Solapa "Deuda Copani": seguimiento de la deuda con el proveedor principal "Cabaña San Ignacio" (alias Copani): deuda congelada
   (monto + fecha, editable), remitos (Nro./fecha/importe) que también son gastos con vencimiento a 7 días y estado "A pagar", pagos
-  que se reparten en cascada entre los remitos (del más reciente al más antiguo; recién el remanente baja la deuda), detalle de remitos (Pagado verde / Pendiente naranja) y
+  que se reparten en cascada entre los remitos (del más antiguo al más reciente; el remanente baja la deuda y se anota en el remito más nuevo), detalle de remitos (Pagado verde / Pendiente naranja) y
   reporte PDF ("Extraer reporte").
 - Notificaciones push a todos los usuarios: vencimientos del día (una vez por día, 8:05), pago registrado y cuenta saldada. Activas
   por defecto; se apagan y encienden en Configuración (por dispositivo).
@@ -95,7 +95,8 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   aparece en Gastos con vencimiento 7 días después de la fecha del remito y estado "A pagar"; los pagos "descuentan el remito más reciente" y, si el pago
   supera el remito, "la diferencia debe descontar de la deuda congelada" (el 30/11/2026, al probar la versión 1.3.0, el dueño corrigió: el pago NO va a un solo remito,
   se aplica a los remitos en sus totales, y si sobra pasa al siguiente "y así sucesivamente hasta saldar todos los remitos; recién ahí, si aún queda un remanente,
-  descontar de la deuda congelada"). El dueño dijo "si necesitás saber algo más, avisame"; se resolvió con estos
+  descontar de la deuda congelada"); y al probar la 1.3.1 corrigió el orden: el reparto empieza por el remito MÁS ANTIGUO y el remanente tiene que
+  quedar en el remito MÁS NUEVO ("que los remitos más antiguos estén saldados y que el remanente sea del o los remito/s más nuevo/s"). El dueño dijo "si necesitás saber algo más, avisame"; se resolvió con estos
   criterios (confirmar con él, ver Pendiente):
   (1) UN REMITO ES UN GASTO común (colección `gastos`) con tres campos más: `remito` (número; "N/A" si no tiene), `fechaRemito` y `cargadoEn` (ISO; ordena
   los de la misma fecha). `crearRemito`: `descripcion` "Remito 189 · Copani", `fechaPago` = fecha + 7 (`DIAS_VENCIMIENTO_REMITO`), `estado` "a_pagar", `rubro`
@@ -106,15 +107,18 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   (3) EXCEDENTE (`detalleRemito`): los pagos de un remito se recorren por fecha; cada uno completa lo que faltaba del remito y lo que sobra es excedente. Un pago
   puede superar el saldo de un remito SOLO desde la solapa Deuda Copani (en el detalle de Gastos `validarPago` sigue rechazando pasarse del saldo). Un remito marcado
   "Pagado" a mano cuenta completo (`manual`) y en el detalle/PDF aparece como "Marcado como pagado"; no recibe pagos nuevos.
-  (4) REPARTO EN CASCADA (`repartirPago`, `ordenDePago`, `validarPagoDeuda`; versión 1.3.1): "Cargar pago" NO pide un remito. El monto se reparte entre los remitos con
-  saldo: cubre cada uno COMPLETO, del MÁS RECIENTE al MÁS ANTIGUO (por fecha del remito y, si es la misma, por `cargadoEn`), y lo que sobra pasa al siguiente. Cada remito
-  tocado recibe su parte como un pago propio (misma fecha, forma y nota) y se ve como un renglón aparte en el detalle y en el PDF. RECIÉN cuando no queda ninguno con
-  saldo, el remanente baja la deuda congelada: se anota como excedente del ÚLTIMO remito cubierto (si ya estaban todos pagados, del más reciente que no sea de los
-  marcados a mano). "Empezar por" (por defecto "Automático") permite arrancar por otro remito y seguir con los demás en el mismo orden; el "+ Pago" de cada remito
-  lo deja elegido. El orden "más reciente primero" sale de la primera frase del dueño ("descontar el remito más reciente"); si prefiere el más antiguo primero, es un
-  cambio de una línea en `ordenDePago`. Mientras se escribe el monto se ve cómo se reparte (`htmlVistaPago`: cada remito, lo que le queda y lo que baja la deuda). Los
-  remitos se guardan TODOS JUNTOS o ninguno (`datos.guardarVarios`, `writeBatch`). Cada remito tocado deja su propio evento de pago (una notificación por remito:
-  si un pago salda cinco remitos llegan cinco avisos, igual que el planificador de Disponibilidad y Pagos).
+  (4) REPARTO EN CASCADA (`repartirPago`, `ordenDePago`, `validarPagoDeuda`; versión 1.3.1, orden corregido en la 1.3.2): "Cargar pago" NO pide un remito. El monto se
+  reparte entre los remitos con saldo: cubre cada uno COMPLETO, del MÁS ANTIGUO al MÁS RECIENTE (por fecha del remito y, si es la misma, por `cargadoEn`), y lo que
+  sobra pasa al siguiente. Cada remito tocado recibe su parte como un pago propio (misma fecha, forma y nota) y se ve como un renglón aparte en el detalle y en el PDF.
+  RECIÉN cuando no queda ninguno con saldo, el remanente baja la deuda congelada y se anota como excedente del remito MÁS NUEVO (`destinoDelExcedente`: el más reciente
+  que no esté marcado "Pagado" a mano sin pagos): si ese remito estaba pendiente y lo cubre este mismo pago, el remanente se suma a su parte; si ya estaba pagado
+  (por ejemplo con todos los remitos al día), recibe una parte aparte. Así los remitos más antiguos quedan saldados y el excedente figura en el más nuevo. "Empezar por"
+  (por defecto "Automático: el más antiguo") permite arrancar por otro remito y seguir con los demás en el mismo orden; NO cambia dónde figura el remanente; el "+ Pago"
+  de cada remito lo deja elegido. Mientras se escribe el monto se ve cómo se reparte (`htmlVistaPago`: cada remito, lo que le queda, lo que baja la deuda y en qué remito
+  se anota). Los remitos se guardan TODOS JUNTOS o ninguno (`datos.guardarVarios`, `writeBatch`). Cada remito tocado deja su propio evento de pago (una notificación por
+  remito: si un pago salda cinco remitos llegan cinco avisos, igual que el planificador de Disponibilidad y Pagos). La 1.3.1 había puesto el orden "más reciente primero"
+  (por la primera frase del dueño, "descontar el remito más reciente") y anotaba el remanente en el último remito cubierto: el dueño lo corrigió porque el resumen
+  quedaba mal (excedente en un remito viejo).
   (5) DEUDA VIGENTE (`resumenDeuda`) = monto cargado − excedentes de pagos con FECHA >= la fecha de la deuda cargada. "Cargar deuda" reemplaza monto y fecha
   (no guarda historial: el cuadro trae lo cargado para editarlo; para volver atrás se vuelve a cargar). Los excedentes anteriores a esa fecha ya estaban
   dentro del monto que se cargó (decisión mía: el dueño no lo aclaró). Si el excedente supera la deuda queda en negativo y se ve en verde ("a favor").
@@ -346,7 +350,7 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   (`is number`) en gastos, disponibilidad y eventos, y la colección `deuda` (documento `copani`). Se pega desde `function gastoValido(g) {` hasta el final (el bloque
   `autorizado()` con los emails reales NO se toca). Sin eso: aviso rojo y no se pueden cargar remitos (ni montos con centavos).
 - DEUDA COPANI, por confirmar con el dueño (decisiones mías, ver Decisiones → Deuda Copani): rubro "Productos" de los remitos, formas de "Cómo se pagó", que los
-  excedentes cuenten desde la fecha de la deuda cargada y que el reparto de un pago arranque por el remito MÁS RECIENTE y siga hacia atrás. Probar con un celular real el PDF (Android e iPhone).
+  excedentes cuenten desde la fecha de la deuda cargada (el orden del reparto —más antiguo primero, remanente en el más nuevo— ya lo corrigió el dueño). Probar con un celular real el PDF (Android e iPhone).
 - Reglas de Firestore de la versión 1.1 (hay que republicarlas a mano): agregan `permitido()`/`porUid()` y las colecciones `disponibilidad` y `usuarios`.
   Se pega desde `function gastoValido(g) {` hasta el final (el bloque `autorizado()` con los emails reales NO se toca). Sin eso la app sigue andando
   pero: aviso rojo en "Disponibilidad y Pagos" (no guarda lo disponible) y no se ofrece cambiar el email.

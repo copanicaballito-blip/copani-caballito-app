@@ -164,7 +164,7 @@ test("EXCEDENTE: con un solo remito pendiente, lo que sobra del pago baja la deu
   assert.equal(resumenDeuda(DEUDA, [d]).excedentes, 15000);
 });
 
-// Tres remitos que vencieron juntos (el 5 es el más reciente): 100, 200 y 300 de saldo.
+// Tres remitos que vencieron juntos (el 3 es el más nuevo): 100, 200 y 300 de saldo.
 function tres() {
   orden = 0;
   return remitosDe([
@@ -174,72 +174,78 @@ function tres() {
   ]);
 }
 
-test("REPARTO EN CASCADA: el pago cubre cada remito completo, del más reciente al más antiguo, y pasa al siguiente", () => {
+test("REPARTO EN CASCADA: el pago cubre cada remito completo, del más antiguo al más reciente, y pasa al siguiente", () => {
   const detalles = tres();
-  assert.deepEqual(ordenDePago(detalles).map((d) => d.nro), ["3", "2", "1"]);
+  assert.deepEqual(ordenDePago(detalles).map((d) => d.nro), ["1", "2", "3"]);
   const r = repartirPago(detalles, { monto: 450, fecha: "2026-11-22", forma: "transferencia", nota: "Informado" });
-  assert.deepEqual(r.partes.map((p) => [p.nro, p.parte, p.aplicado, p.excedente, p.saldo]), [["3", 300, 300, 0, 0], ["2", 150, 150, 0, 50]], "cubre el 3 completo y 150 del 2");
+  assert.deepEqual(r.partes.map((p) => [p.nro, p.parte, p.aplicado, p.excedente, p.saldo]), [["1", 100, 100, 0, 0], ["2", 200, 200, 0, 0], ["3", 150, 150, 0, 150]], "cubre el 1 y el 2 completos y 150 del 3");
   assert.deepEqual([r.aplicado, r.excedente], [450, 0]);
-  assert.deepEqual(r.partes.map((p) => p.gasto.estado), ["pagado", "a_pagar"]);
-  assert.deepEqual(r.partes[1].gasto.pagos, [{ fecha: "2026-11-22", monto: 150, forma: "transferencia", nota: "Informado" }], "cada remito recibe su parte, con la misma forma y nota");
-  assert.ok(!r.partes.some((p) => p.id === "a"), "el remito 1 no se toca");
-  // el total aplicado es lo que se pagó
-  assert.equal(aCentavos(r.partes.reduce((s, p) => s + p.parte, 0)), 450);
+  assert.deepEqual(r.partes.map((p) => p.gasto.estado), ["pagado", "pagado", "a_pagar"]);
+  assert.deepEqual(r.partes[2].gasto.pagos, [{ fecha: "2026-11-22", monto: 150, forma: "transferencia", nota: "Informado" }], "cada remito recibe su parte, con la misma forma y nota");
+  assert.equal(aCentavos(r.partes.reduce((s, p) => s + p.parte, 0)), 450, "el total repartido es lo que se pagó");
+  // un pago chico cubre solo el más antiguo
+  assert.deepEqual(repartirPago(detalles, { monto: 60, fecha: "2026-11-22" }).partes.map((p) => [p.nro, p.parte, p.saldo]), [["1", 60, 40]]);
 });
 
-test("REPARTO: si el pago alcanza para todos los remitos, recién el remanente baja la deuda congelada", () => {
+test("REPARTO: si el pago alcanza para todos, los más antiguos quedan saldados y el remanente baja la deuda, anotado en el remito más nuevo", () => {
   const detalles = tres();
   const r = repartirPago(detalles, { monto: 700, fecha: "2026-11-22" });
-  assert.deepEqual(r.partes.map((p) => [p.nro, p.parte, p.aplicado, p.excedente]), [["3", 300, 300, 0], ["2", 200, 200, 0], ["1", 200, 100, 100]]);
+  assert.deepEqual(r.partes.map((p) => [p.nro, p.parte, p.aplicado, p.excedente]), [["1", 100, 100, 0], ["2", 200, 200, 0], ["3", 400, 300, 100]]);
   assert.deepEqual([r.aplicado, r.excedente], [600, 100], "se saldan los tres (600) y sobran 100");
   assert.ok(r.partes.every((p) => p.saldo === 0 && p.gasto.estado === "pagado"));
-  // el remanente queda como excedente del último remito cubierto y baja la deuda
   const finales = remitosDe(r.partes.map((p) => p.gasto));
-  assert.equal(finales.find((d) => d.nro === "1").excedente, 100);
+  assert.deepEqual(finales.map((d) => [d.nro, d.excedente]), [["1", 0], ["2", 0], ["3", 100]], "el remanente figura en el más nuevo");
   assert.equal(resumenRemitos(finales).excedente, 100);
   assert.equal(resumenDeuda({ monto: 1000, fecha: "2026-11-01" }, finales).actual, 900);
   // sin pagos de más, la deuda no cambia
   const justo = repartirPago(detalles, { monto: 600, fecha: "2026-11-22" });
   assert.equal(justo.excedente, 0);
-  assert.equal(justo.partes.at(-1).parte, 100);
+  assert.equal(justo.partes.at(-1).parte, 300);
 });
 
-test("REPARTO: con centavos no se pierde ni se inventa nada", () => {
-  orden = 0;
-  const detalles = remitosDe([remito("a", "1", "2026-11-10", 1077271.2), remito("b", "2", "2026-11-11", 404300), remito("c", "3", "2026-11-12", 98640)]);
-  const r = repartirPago(detalles, { monto: 600000.55, fecha: "2026-11-22" });
-  assert.deepEqual(r.partes.map((p) => [p.nro, p.parte]), [["3", 98640], ["2", 404300], ["1", 97060.55]]);
-  assert.equal(aCentavos(r.partes.reduce((s, p) => s + p.parte, 0)), 600000.55);
-  assert.equal(r.partes[2].saldo, aCentavos(1077271.2 - 97060.55));
-});
-
-test("REPARTO: 'Empezar por' arranca con el remito elegido y sigue con los demás del más reciente al más antiguo", () => {
-  const detalles = tres();
-  assert.deepEqual(ordenDePago(detalles, "a").map((d) => d.nro), ["1", "3", "2"]);
-  const r = repartirPago(detalles, { monto: 250, fecha: "2026-11-22" }, "a");
-  assert.deepEqual(r.partes.map((p) => [p.nro, p.parte]), [["1", 100], ["3", 150]]);
-  // elegir uno que ya está pagado no cambia nada: va al más reciente con saldo
-  const pagados = remitosDe([{ ...tres()[0].gasto, estado: "pagado" }, tres()[1].gasto, tres()[2].gasto]);
-  assert.deepEqual(ordenDePago(pagados, pagados[0].id).map((d) => d.nro), ["3", "2"]);
-});
-
-test("REPARTO: los remitos ya pagados se saltean y, si no queda ninguno con saldo, todo el pago es excedente del más reciente", () => {
+test("REPARTO: el remanente va al remito más nuevo aunque ese ya esté pagado (los pendientes más antiguos se saldan primero)", () => {
   orden = 0;
   const detalles = remitosDe([
-    remito("a", "1", "2026-11-10", 100, [{ fecha: "2026-11-11", monto: 100 }]),
-    remito("b", "2", "2026-11-11", 100),
+    remito("a", "1", "2026-11-10", 100),
+    remito("b", "2", "2026-11-11", 100, [{ fecha: "2026-11-12", monto: 100 }]),
     remito("c", "3", "2026-11-12", 100, [{ fecha: "2026-11-13", monto: 100 }]),
   ]);
-  assert.deepEqual(repartirPago(detalles, { monto: 130, fecha: "2026-11-22" }).partes.map((p) => [p.nro, p.parte, p.excedente]), [["2", 130, 30]], "el único con saldo es el 2 (recibe 100 + 30 de excedente)");
+  const r = repartirPago(detalles, { monto: 130, fecha: "2026-11-22" });
+  assert.deepEqual(r.partes.map((p) => [p.nro, p.parte, p.aplicado, p.excedente]), [["1", 100, 100, 0], ["3", 30, 0, 30]], "el 1 (el único pendiente) se salda y los 30 de más figuran en el 3, el más nuevo");
+  const finales = remitosDe(detalles.map((d) => r.partes.find((p) => p.id === d.id)?.gasto ?? d.gasto));
+  assert.deepEqual(finales.map((d) => [d.nro, d.estado, d.excedente]), [["1", "pagado", 0], ["2", "pagado", 0], ["3", "pagado", 30]]);
+});
+
+test("REPARTO: hoy con todos los remitos pagados, un pago nuevo es todo excedente y figura en el remito más nuevo", () => {
+  orden = 0;
   const todos = remitosDe([
     remito("x", "1", "2026-11-10", 100, [{ fecha: "2026-11-11", monto: 100 }]),
     remito("y", "2", "2026-11-12", 100, [{ fecha: "2026-11-13", monto: 100 }]),
   ]);
   assert.deepEqual(ordenDePago(todos), []);
   const r = repartirPago(todos, { monto: 50, fecha: "2026-11-22" });
-  assert.deepEqual(r.partes.map((p) => [p.nro, p.parte, p.aplicado, p.excedente]), [["2", 50, 0, 50]], "todo va al remito más reciente como excedente");
-  assert.equal(repartirPago(todos, { monto: 50, fecha: "2026-11-22" }, todos[0].id).partes[0].nro, "1", "o al elegido");
+  assert.deepEqual(r.partes.map((p) => [p.nro, p.parte, p.aplicado, p.excedente]), [["2", 50, 0, 50]]);
   assert.deepEqual([r.aplicado, r.excedente], [0, 50]);
+  assert.equal(repartirPago(todos, { monto: 50, fecha: "2026-11-22" }, todos[0].id).partes[0].nro, "2", "'Empezar por' no cambia dónde figura el remanente");
+});
+
+test("REPARTO: con centavos no se pierde ni se inventa nada", () => {
+  orden = 0;
+  const detalles = remitosDe([remito("a", "1", "2026-11-10", 1077271.2), remito("b", "2", "2026-11-11", 404300), remito("c", "3", "2026-11-12", 98640)]);
+  const r = repartirPago(detalles, { monto: 1200000.55, fecha: "2026-11-22" });
+  assert.deepEqual(r.partes.map((p) => [p.nro, p.parte]), [["1", 1077271.2], ["2", 122729.35]], "primero el más antiguo completo y el resto al siguiente");
+  assert.equal(aCentavos(r.partes.reduce((s, p) => s + p.parte, 0)), 1200000.55);
+  assert.equal(r.partes[1].saldo, aCentavos(404300 - 122729.35));
+});
+
+test("REPARTO: 'Empezar por' arranca con el remito elegido y sigue con los demás del más antiguo al más reciente", () => {
+  const detalles = tres();
+  assert.deepEqual(ordenDePago(detalles, "c").map((d) => d.nro), ["3", "1", "2"]);
+  const r = repartirPago(detalles, { monto: 350, fecha: "2026-11-22" }, "c");
+  assert.deepEqual(r.partes.map((p) => [p.nro, p.parte]), [["3", 300], ["1", 50]]);
+  // elegir uno que ya está pagado no cambia nada: va al más antiguo con saldo
+  const pagados = remitosDe([{ ...tres()[0].gasto, estado: "pagado" }, tres()[1].gasto, tres()[2].gasto]);
+  assert.deepEqual(ordenDePago(pagados, pagados[0].id).map((d) => d.nro), ["2", "3"]);
 });
 
 test("el reparto no toca los remitos marcados 'Pagado' a mano sin pagos cargados", () => {
@@ -249,7 +255,10 @@ test("el reparto no toca los remitos marcados 'Pagado' a mano sin pagos cargados
   assert.match(validarPagoDeuda({ monto: 10, fecha: "2026-11-22" }, detalles), /Cargar deuda/);
   const conOtro = remitosDe([aMano, remito("y", "2", "2026-11-11", 100)]);
   assert.equal(validarPagoDeuda({ monto: 10, fecha: "2026-11-22" }, conOtro), null);
-  assert.deepEqual(repartirPago(conOtro, { monto: 150, fecha: "2026-11-22" }).partes.map((p) => [p.nro, p.parte, p.excedente]), [["2", 150, 50]], "el sobrante va al último cubierto, no al marcado a mano");
+  assert.deepEqual(repartirPago(conOtro, { monto: 150, fecha: "2026-11-22" }).partes.map((p) => [p.nro, p.parte, p.excedente]), [["2", 150, 50]], "el sobrante va al más nuevo que no esté marcado a mano");
+  // si el más nuevo está marcado a mano, el remanente va al más nuevo que no lo esté
+  const nuevoAMano = remitosDe([remito("p", "1", "2026-11-10", 100), { ...remito("q", "2", "2026-11-11", 100), estado: "pagado" }]);
+  assert.deepEqual(repartirPago(nuevoAMano, { monto: 130, fecha: "2026-11-22" }).partes.map((p) => [p.nro, p.parte, p.excedente]), [["1", 130, 30]]);
 });
 
 test("el excedente se asigna por fecha de pago, sin importar el orden en que se cargaron", () => {

@@ -2,8 +2,9 @@
 //
 //  1. Arriba, grande, la DEUDA con Copani (la cargada menos los excedentes de pagos posteriores) y sus botones
 //     "Cargar deuda" y "Extraer reporte" (PDF).
-//  2. "Cargar remito" y "Cargar pago". Un pago descuenta el remito más reciente con saldo (se puede elegir otro) y lo que
-//     sobra baja la deuda congelada. Cada remito también aparece en Gastos, con vencimiento a los 7 días y estado "A pagar".
+//  2. "Cargar remito" y "Cargar pago". Un pago se reparte entre los remitos, del más antiguo al más reciente, y lo que
+//     sobra (cuando ya no queda ninguno pendiente) baja la deuda congelada y se anota en el remito más nuevo. Cada remito
+//     también aparece en Gastos, con vencimiento a los 7 días y estado "A pagar".
 //  3. Detalle de remitos (Pagado en verde / Pendiente en naranja), con buscador, y los totales al pie.
 import {
   COMO_SE_PAGO, ETIQUETAS_COMO_SE_PAGO, coincideRemito, esMonto, etiquetaComoSePago, formatoFecha, formatoPesosCentavos,
@@ -196,14 +197,16 @@ export function htmlVistaPago(detalles, monto, empezarPor = null) {
     .filter((p) => p.aplicado > 0)
     .map((p) => `<li><span>Remito ${esc(p.nro)}</span><b>${$(p.aplicado)}</b><small>${p.saldo > 0 ? `le quedan ${$(p.saldo)} de saldo` : "queda pagado"}</small></li>`);
   if (r.excedente > 0) {
-    lineas.push(`<li class="verde"><span>Deuda congelada</span><b>− ${$(r.excedente)}</b><small>${r.aplicado > 0 ? "lo que sobra después de saldar los remitos" : "no hay remitos pendientes: todo baja la deuda"}</small></li>`);
+    const donde = r.partes.find((p) => p.excedente > 0)?.nro;
+    const motivo = r.aplicado > 0 ? "lo que sobra después de saldar los remitos" : "no hay remitos pendientes: todo baja la deuda";
+    lineas.push(`<li class="verde"><span>Deuda congelada</span><b>− ${$(r.excedente)}</b><small>${motivo} (se anota en el remito ${esc(donde)})</small></li>`);
   }
   return `<p class="nota">El pago se reparte así:</p><ul class="reparto">${lineas.join("")}</ul>`;
 }
 
 /**
- * "Cargar pago": fecha, monto, cómo se pagó y una nota. El pago se reparte solo entre los remitos pendientes (del más reciente al
- * más antiguo); con "Empezar por" se puede elegir con cuál arrancar (el "+ Pago" de cada remito lo deja elegido).
+ * "Cargar pago": fecha, monto, cómo se pagó y una nota. El pago se reparte solo entre los remitos pendientes (del más antiguo al
+ * más reciente); con "Empezar por" se puede elegir con cuál arrancar (el "+ Pago" de cada remito lo deja elegido).
  */
 export function htmlFormPago({ detalles, idSel = null, hoy }) {
   const opciones = [...detalles].reverse()
@@ -213,14 +216,14 @@ export function htmlFormPago({ detalles, idSel = null, hoy }) {
   return `
     <form id="form-pago-remito" novalidate>
       <h2>Cargar pago</h2>
-      <p class="nota">El pago cubre cada remito completo y, si sobra, sigue con el siguiente (del más reciente al más antiguo). Cuando no queda ningún remito pendiente, lo que sobra baja la deuda congelada.</p>
+      <p class="nota">El pago cubre cada remito completo, empezando por el más antiguo, y si sobra sigue con el siguiente. Cuando no queda ningún remito pendiente, lo que sobra baja la deuda congelada y se anota en el remito más nuevo.</p>
       <label>Fecha del pago
         <input name="fecha" type="date" value="${esc(hoy)}" required>
       </label>
       ${campoMonto("monto", "", "Monto del pago ($)", "Ej. 98.640,00")}
       <div id="vista-pago" class="vista-pago" aria-live="polite">${htmlVistaPago(detalles, null, idSel)}</div>
       <label>Empezar por
-        <select name="empezar"><option value="">Automático: el más reciente</option>${opciones}</select>
+        <select name="empezar"><option value="">Automático: el más antiguo</option>${opciones}</select>
       </label>
       <label>Cómo se pagó
         <select name="forma"><option value="">Sin definir</option>${COMO_SE_PAGO.map((k) => `<option value="${k}">${esc(ETIQUETAS_COMO_SE_PAGO[k])}</option>`).join("")}</select>

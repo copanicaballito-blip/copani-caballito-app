@@ -1625,7 +1625,7 @@ function guardarPagoDeuda(f) {
   const detalles = remitosDe(gastos);
   const empezarPor = f.empezar.value || null;
   const pago = { monto: parseMonto(f.monto.value), fecha: f.fecha.value, forma: f.forma.value, nota: f.nota.value };
-  const error = validarPagoDeuda(pago, detalles, empezarPor);
+  const error = validarPagoDeuda(pago, detalles);
   if (error) {
     $("#error-pago-remito").textContent = error;
     return;
