@@ -182,10 +182,10 @@ test("pagos del plan: cada gasto recibe el pago de hoy; si se completa pasa a Pa
   const pagos = pagosDelPlan(plan, pendientes, HOY);
   const luz = pagos.find((p) => p.gasto.id === "luz");
   assert.equal(luz.despues.estado, "pagado");
-  assert.deepEqual(luz.despues.pagos, [{ fecha: HOY, monto: 38000 }]);
+  assert.deepEqual(luz.despues.pagos, [{ fecha: HOY, monto: 38000, fuente: "mp" }], "el pago guarda de qué lugar salió la plata");
   const alq = pagos.find((p) => p.gasto.id === "alq");
   assert.equal(alq.despues.estado, "a_pagar", "pago parcial: sigue pendiente");
-  assert.deepEqual(alq.despues.pagos, [{ fecha: "2026-11-29", monto: 150000 }, { fecha: HOY, monto: 100000 }]);
+  assert.deepEqual(alq.despues.pagos, [{ fecha: "2026-11-29", monto: 150000 }, { fecha: HOY, monto: 100000, fuente: "galicia" }]);
   assert.equal(alq.fuente, "galicia");
   assert.equal(pagosDelPlan({ nada: { fuente: "mp", monto: 1 } }, pendientes, HOY).length, 0);
   // y con esos pagos el total a pagar baja exactamente lo pagado

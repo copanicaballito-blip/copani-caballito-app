@@ -12,7 +12,9 @@ import {
   esRemito, remitosDe, crearRemito, editarRemito, validarRemito, validarPagoDeuda, repartirPago, validarDeuda, etiquetaComoSePago,
   formatoPesosCentavos, sumarDias, DIAS_VENCIMIENTO_REMITO, numeroConComa, agruparRemitos,
   normalizarWhatsApp, mensajeReporteCopani, enlaceWhatsApp, validarContacto,
+  COMO_SE_PAGO, ETIQUETAS_COMO_SE_PAGO, etiquetaFuente, filasDePagos,
 } from "./logica.js";
+import { htmlPagosRealizados } from "./vista-pagos.js";
 import {
   htmlDeuda, htmlListaRemitos, htmlTotalesRemitos, htmlFormDeuda, htmlFormRemito, htmlFormPago, textoVistaMonto, htmlVistaPago,
 } from "./vista-deuda.js";
@@ -36,6 +38,7 @@ const dlgReportes = $("#dlg-reportes");
 const dlgConfig = $("#dlg-config");
 const dlgPagos = $("#dlg-pagos");
 const dlgDeuda = $("#dlg-deuda");
+const dlgHistorial = $("#dlg-historial");
 const formGasto = $("#form-gasto");
 
 let datos = null;
@@ -266,6 +269,7 @@ function render() {
   else pintarDisponibilidad();
   if (detalleId) pintarDetalle();
   if (dlgReportes.open) pintarReportes();
+  if (dlgHistorial.open) pintarHistorial(); // si otra persona registra un pago mientras se mira, se actualiza
   cerrarMesesTerminados();
 }
 
@@ -436,6 +440,7 @@ function pintarLista() {
       <div class="dato"><span>Pagado</span><strong>${formatoPesos(t.pagado)}</strong></div>
       <div class="dato rojo"><span>Vencido</span><strong>${formatoPesos(t.saldoVencido)}</strong><small>${t.cantidadVencidos} ${t.cantidadVencidos === 1 ? "gasto" : "gastos"}</small></div>
     </section>
+    <div class="barra-pagos"><button type="button" data-accion="ver-pagos">Detalle de pagos</button></div>
     <nav class="filtros" aria-label="Filtrar por estado">${chips}</nav>
     ${resultados}
     ${visibles.length
@@ -476,6 +481,7 @@ function tarjeta(g, hoy, arrastradoDe) {
 
 contenido.addEventListener("click", (ev) => {
   if (pestana !== "gastos") return;
+  if (ev.target.closest('[data-accion="ver-pagos"]')) return abrirHistorial("gastos");
   if (ev.target.closest('[data-accion="ver-todos"]')) {
     mesSel = "todos";
     pintarLista();
@@ -531,6 +537,7 @@ function pintarDetalle() {
   // Si llega un cambio de otro celular mientras se escribe un pago, no se pierde lo escrito.
   const montoEscrito = $("#pago-monto")?.value ?? "";
   const fechaEscrita = $("#pago-fecha")?.value || hoy;
+  const formaEscrita = $("#pago-forma")?.value ?? "";
 
   $("#detalle-cuerpo").innerHTML = `
     <div class="det-cab">
@@ -560,12 +567,15 @@ function pintarDetalle() {
     <h3>Pagos parciales</h3>
     ${pagos.length
       ? `<ul class="pagos">${pagos.map((p, i) => `
-          <li><span>${formatoFecha(p.fecha)}${[etiquetaComoSePago(p.forma), p.nota].filter(Boolean).length ? `<small class="aparte">${[etiquetaComoSePago(p.forma), p.nota].filter(Boolean).map(esc).join(" · ")}</small>` : ""}</span><strong>${formatoPesos(p.monto)}</strong>
+          <li><span>${formatoFecha(p.fecha)}${[etiquetaComoSePago(p.forma) || (p.fuente ? etiquetaFuente(p.fuente) : ""), p.nota].filter(Boolean).length ? `<small class="aparte">${[etiquetaComoSePago(p.forma) || (p.fuente ? etiquetaFuente(p.fuente) : ""), p.nota].filter(Boolean).map(esc).join(" · ")}</small>` : ""}</span><strong>${formatoPesos(p.monto)}</strong>
           <button type="button" data-quitar="${i}" aria-label="Quitar el pago del ${formatoFecha(p.fecha)}">Quitar</button></li>`).join("")}</ul>`
       : `<p class="nota">Todavía no hay pagos registrados.</p>`}
     <form id="form-pago" class="pago-form" novalidate>
       <label>Monto del pago ($)<input id="pago-monto" inputmode="decimal" autocomplete="off" placeholder="Ej. 50000" value="${esc(montoEscrito)}"></label>
       <label>Fecha<input id="pago-fecha" type="date" value="${esc(fechaEscrita)}"></label>
+      <label class="ancho">Cómo se pagó (opcional)
+        <select id="pago-forma"><option value="">Sin definir</option>${COMO_SE_PAGO.map((k) => `<option value="${k}"${k === formaEscrita ? " selected" : ""}>${esc(ETIQUETAS_COMO_SE_PAGO[k])}</option>`).join("")}</select>
+      </label>
       <button class="primario">Registrar pago</button>
     </form>
     <p class="error" id="error-pago" role="alert"></p>
@@ -620,6 +630,7 @@ function cerrarDialogos() {
   if (dlgConfig.open) dlgConfig.close();
   if (dlgPagos.open) dlgPagos.close();
   if (dlgDeuda.open) dlgDeuda.close();
+  if (dlgHistorial.open) dlgHistorial.close();
 }
 
 dlgDetalle.addEventListener("close", () => {
@@ -678,7 +689,7 @@ dlgDetalle.addEventListener("submit", (ev) => {
   ev.preventDefault();
   const g = gastos.find((x) => x.id === detalleId);
   if (!g) return;
-  const pago = { monto: parseMonto($("#pago-monto").value), fecha: $("#pago-fecha").value };
+  const pago = { monto: parseMonto($("#pago-monto").value), fecha: $("#pago-fecha").value, forma: $("#pago-forma").value };
   const error = validarPago(g, pago);
   if (error) {
     $("#error-pago").textContent = error;
@@ -777,6 +788,32 @@ function guardarEdicionRecurrente(nuevo) {
   datos.guardarSerie(aplicarEdicion(serie, g.mes, nuevo)).catch(falloAlGuardar);
   dlgForm.close();
 }
+
+// ---- Pagos realizados (detalle) --------------------------------------------------------------
+// Ver docs/vista-pagos.js. Se arma con los gastos SIN unificar, para ver a qué remito fue cada pago.
+
+let historial = { ambito: "gastos", mes: "todos" };
+
+function pintarHistorial() {
+  const sueltos = [...unicos, ...expandirRecurrentes(series, hoyISO())];
+  const filas = filasDePagos(sueltos, { soloRemitos: historial.ambito === "deuda" });
+  $("#historial-cuerpo").innerHTML = htmlPagosRealizados({ filas, mes: historial.mes, ambito: historial.ambito });
+}
+
+function abrirHistorial(ambito) {
+  historial = { ambito, mes: "todos" };
+  pintarHistorial();
+  if (!dlgHistorial.open) dlgHistorial.showModal();
+}
+
+dlgHistorial.addEventListener("click", (ev) => {
+  if (ev.target.closest('[data-accion="cerrar-historial"]')) dlgHistorial.close();
+});
+dlgHistorial.addEventListener("change", (ev) => {
+  if (ev.target.id !== "sel-mes-pagos") return;
+  historial.mes = ev.target.value;
+  pintarHistorial();
+});
 
 // ---- Reportes mensuales (Excel) ------------------------------------------------------------
 // El mes en curso se descarga al momento (con lo que hay hoy). Cuando un mes termina se guarda solo una copia
@@ -1321,7 +1358,7 @@ dlgPagos.addEventListener("click", (ev) => {
   escrito = {};
   guardarPlan();
   for (const p of pagos) {
-    if (p.gasto.agrupado) pagarRemitosUnificados(p.gasto, p.monto, hoy);
+    if (p.gasto.agrupado) pagarRemitosUnificados(p.gasto, p.monto, hoy, p.fuente);
     else {
       registrarPago(p.gasto, p.monto, saldoDe(p.despues));
       guardar(p.despues);
@@ -1337,9 +1374,9 @@ dlgPagos.addEventListener("click", (ev) => {
 });
 
 /** Un pago del planificador a "Remitos Copani - fecha": se reparte entre sus remitos (del más antiguo al más reciente), todos juntos o ninguno. */
-function pagarRemitosUnificados(grupo, monto, hoy) {
+function pagarRemitosUnificados(grupo, monto, hoy, fuente) {
   const detalles = remitosDe(unicos.filter((g) => grupo.remitoIds.includes(g.id)));
-  const r = repartirPago(detalles, { monto, fecha: hoy }); // el plan no deja pagar más que el saldo: no hay excedente
+  const r = repartirPago(detalles, { monto, fecha: hoy, fuente }); // el plan no deja pagar más que el saldo: no hay excedente
   for (const p of r.partes) registrarPago(p.antes, p.parte, p.saldo, p.saldoAntes);
   datos.guardarVarios(r.partes.map((p) => p.gasto)).catch(falloAlGuardar);
 }
@@ -1650,6 +1687,7 @@ contenido.addEventListener("click", (ev) => {
     case "editar-remito": return abrirDeuda("remito", id);
     case "reporte": return descargarReporteDeuda(boton);
     case "enviar-reporte": return enviarReporteContacto(boton);
+    case "detalle-pagos": return abrirHistorial("deuda");
     case "detalle":
       if (remitosAbiertos.has(id)) remitosAbiertos.delete(id);
       else remitosAbiertos.add(id);

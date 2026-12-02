@@ -1,7 +1,7 @@
 {
-  "version": "75aadbe8ced8",
-  "numero": "1.5.0",
-  "fecha": "2026-11-30",
+  "version": "05f9a9589bf2",
+  "numero": "1.6.0",
+  "fecha": "2026-12-02",
   "archivos": [
     "actualizacion.js",
     "app.js",
@@ -21,6 +21,7 @@
     "vista-config.js",
     "vista-deuda.js",
     "vista-disponibilidad.js",
+    "vista-pagos.js",
     "xlsx.js"
   ]
 }

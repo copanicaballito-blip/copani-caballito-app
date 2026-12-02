@@ -34,7 +34,7 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   que se reparten en cascada entre los remitos (del más antiguo al más reciente; el remanente baja la deuda y se anota en el remito más nuevo), detalle de remitos (Pagado verde / Pendiente naranja) y
   reporte PDF ("Extraer reporte"). La lista de remitos tiene botones de filtro (Pendientes = A pagar + Vencidos, que es lo que se ve al abrir; A pagar; Vencidos; Pagados; Todos)
   además del buscador. En la solapa Gastos los remitos de una misma fecha se ven como UN solo gasto, "Remitos Copani - fecha", que es la suma de
-  todos. Configuración → "Contacto Copani" (nombre + WhatsApp) y botón "Enviar a Contacto Copani": comparte el PDF por WhatsApp con el mensaje "Hola {nombre} te paso el
+  todos. "Detalle de pagos" (botón en Gastos y en Deuda Copani): cada pago realizado con fecha, monto, forma de pago y destino. Configuración → "Contacto Copani" (nombre + WhatsApp) y botón "Enviar a Contacto Copani": comparte el PDF por WhatsApp con el mensaje "Hola {nombre} te paso el
   reporte al día de hoy".
 - Notificaciones push a todos los usuarios: vencimientos del día (una vez por día, 8:05), pago registrado y cuenta saldada. Activas
   por defecto; se apagan y encienden en Configuración (por dispositivo).
@@ -146,6 +146,17 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   en un lector de PDF de celular. Descarga: igual que el Excel (`entregarArchivo`: Compartir en iPhone, descarga normal en el resto).
   (10) QUEDÓ FUERA (no se pidió): historial de cambios de la deuda, pagos a la deuda sin remito (se resuelve con "Cargar deuda"), forma de pago en el reporte de
   Disponibilidad y Pagos, y Excel de remitos. El selector "Cómo se pagó" arranca en "Sin definir" (no se supone Transferencia).
+  (14) DETALLE DE PAGOS REALIZADOS (versión 1.6.0; `filasDePagos`, `formaDelPago`, `mesesDePagos`, `pagosDelMes`, `totalesDePagos` en `logica.js`, sección "Pagos realizados (detalle)";
+  `docs/vista-pagos.js`; sección "Pagos realizados" de `app.js`; diálogo `#dlg-historial`): pedido del dueño: "un botón que me muestre cada pago con fecha, monto, forma de pago y destino
+  del pago", en Gastos y en Deuda Copani. No hay datos nuevos en la base: sale de los `pagos` que ya guardan los gastos. Botón "Detalle de pagos" debajo del resumen de Gastos (todos los
+  pagos: gastos comunes, meses de recurrentes y remitos) y en la solapa Deuda Copani (solo remitos, con lo que bajó la deuda). Cada pago: FECHA, MONTO, FORMA DE PAGO y DESTINO (el gasto o el
+  remito al que fue; se arma con los gastos SIN unificar, así se ve el remito exacto). Del más reciente al más antiguo, con "Total pagado" y un filtro por MES EN QUE SE PAGÓ (por defecto "Todos los
+  meses"; es el mes del pago, no el del vencimiento). Un pago de remito que superó el saldo muestra "Incluye $ X que bajaron la deuda congelada (al remito: $ Y)". Un gasto marcado "Pagado" a mano
+  (el botón no guarda pago ni fecha) figura como "Marcado como pagado", sin fecha, con lo que faltaba. FORMA DE PAGO: antes un pago parcial no guardaba cómo se hizo; ahora (a) el formulario de
+  pago del gasto tiene "Cómo se pagó (opcional)" (`forma`: Efectivo, Transferencia, Cheque, Otro; lo mismo que "Cargar pago" de Deuda Copani), y (b) los pagos del planificador de Disponibilidad y
+  Pagos guardan `fuente` (el lugar del que salió la plata: Mercado Pago, Mercado Pago Futuro, Galicia, Efectivo; también al pagar un gasto unificado de remitos). Orden de preferencia al mostrar
+  (`formaDelPago`): lo elegido (`forma`) > el lugar del planificador (`fuente`) > la forma de pago PREVISTA del gasto, aclarada como "(prevista)" (para los pagos anteriores a esta versión, que no
+  guardaron nada) > "—". No hace falta tocar las reglas (el contenido de `pagos` no se valida).
   (13) FILTROS DE LA LISTA DE REMITOS (versión 1.5.0; `estadoDeRemito`, `filtrarRemitos`, `contarRemitos`, `FILTROS_REMITO` en `logica.js`; `htmlFiltrosRemitos` y `htmlListaRemitos` en
   `vista-deuda.js`; estado `filtroRemitos` en `app.js`): pedido del dueño: "botones para filtrar: A Pagar, Vencidos, Pagados y Todos, y que por default se vean A Pagar o Vencidos según
   fecha". Se agregó un quinto botón, "Pendientes" (= A pagar + Vencidos), que es el que está marcado al abrir (así el "por defecto" tiene un botón y se puede volver a él); cada botón

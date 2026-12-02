@@ -48,6 +48,9 @@ function htmlCabecera(deuda, detalles) {
     <div class="deuda-acciones">
       <button type="button" class="primario" data-deuda="cargar-remito">+ Cargar remito</button>
       <button type="button" data-deuda="cargar-pago">Cargar pago</button>
+    </div>
+    <div class="deuda-acciones">
+      <button type="button" data-deuda="detalle-pagos">Detalle de pagos</button>
     </div>`;
 }
 

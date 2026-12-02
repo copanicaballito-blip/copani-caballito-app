@@ -381,3 +381,20 @@ button.whatsapp { background: #1f7a4a; border-color: #1f7a4a; color: #fff; font-
 .remito.estado-vencido { border-left-color: var(--vencido); }
 .deuda-totales small.nota { grid-column: 1 / -1; margin: 0; }
 .deuda .filtros { margin-bottom: 4px; }
+
+/* ---- Pagos realizados ---------------------------------------------------------------------------- */
+.barra-pagos { margin: -4px 0 10px; }
+.barra-pagos button { width: 100%; }
+.pago-form label.ancho { grid-column: 1 / -1; }
+.mes-pagos { margin: 6px 0 10px; }
+.pagos-lista { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.pagos-lista li { background: var(--fondo); border-radius: 12px; padding: 10px 12px; display: grid; gap: 4px; }
+.pagos-lista .pago-fecha { font-weight: 700; }
+.pagos-lista .monto { font-size: 1.05rem; }
+.pago-datos { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin: 0; }
+.pago-datos dt { font-size: .75rem; color: var(--suave); }
+.pago-datos dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.pagos-lista small { color: var(--suave); overflow-wrap: anywhere; }
+.pagos-lista small.verde { color: var(--pagado); font-weight: 600; }
+.dato.verde strong { color: var(--pagado); }
+.resumen.uno { grid-template-columns: 1fr; }

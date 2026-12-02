@@ -122,6 +122,7 @@ export function saldoDe(gasto) {
 export function agregarPago(gasto, pago) {
   const nuevoPago = { fecha: pago.fecha, monto: pago.monto };
   if (pago.forma) nuevoPago.forma = pago.forma;
+  if (pago.fuente) nuevoPago.fuente = pago.fuente; // de qué lugar salió la plata (planificador): "mp", "galicia"…
   if (pago.nota) nuevoPago.nota = pago.nota;
   const nuevo = { ...gasto, pagos: [...(gasto.pagos ?? []), nuevoPago] };
   if (gasto.monto > 0 && totalPagos(nuevo) >= gasto.monto) nuevo.estado = "pagado";
@@ -705,7 +706,7 @@ export function pagosDelPlan(plan, pendientes, hoy) {
   const porId = new Map(pendientes.map((g) => [g.id, g]));
   return Object.entries(plan ?? {})
     .filter(([id]) => porId.has(id))
-    .map(([id, { fuente, monto }]) => ({ gasto: porId.get(id), fuente, monto, despues: agregarPago(porId.get(id), { fecha: hoy, monto }) }));
+    .map(([id, { fuente, monto }]) => ({ gasto: porId.get(id), fuente, monto, despues: agregarPago(porId.get(id), { fecha: hoy, monto, fuente }) }));
 }
 
 /** Lo disponible después de pagar el plan (cada fuente baja lo que se pagó con ella). */
@@ -764,6 +765,7 @@ export function validarGasto(g) {
 export function validarPago(gasto, pago) {
   if (!esMonto(pago.monto) || pago.monto <= 0) return "Escribí el monto del pago, por ejemplo 50000.";
   if (!fechaValida(pago.fecha)) return "Elegí la fecha del pago.";
+  if (pago.forma && !COMO_SE_PAGO.includes(pago.forma)) return "Elegí cómo se pagó.";
   if (estaPagado(gasto)) return "Este gasto ya está pagado.";
   if (pago.monto > saldoDe(gasto)) return `El pago supera el saldo (${formatoPesos(saldoDe(gasto))}).`;
   return null;
@@ -1022,7 +1024,7 @@ export function validarPagoDeuda({ monto, fecha, forma, nota }, detalles) {
  * Cada parte lleva el remito con su pago ya agregado (con `forma` y `nota`), cuánto se aplicó, el excedente y el saldo antes y después.
  * `detalles` son los remitos (remitosDe) y `pago` es { monto, fecha, forma?, nota? } (ya validado con validarPagoDeuda).
  */
-export function repartirPago(detalles, { monto, fecha, forma, nota }, empezarPor = null) {
+export function repartirPago(detalles, { monto, fecha, forma, nota, fuente }, empezarPor = null) {
   let resto = monto;
   const partes = [];
   for (const d of ordenDePago(detalles, empezarPor)) {
@@ -1043,6 +1045,7 @@ export function repartirPago(detalles, { monto, fecha, forma, nota }, empezarPor
   }
   const pago = { fecha };
   if (forma) pago.forma = forma;
+  if (fuente) pago.fuente = fuente;
   if (String(nota ?? "").trim()) pago.nota = String(nota).trim();
   const final = partes.map((p) => {
     const despues = agregarPago(p.detalle.gasto, { ...pago, monto: p.parte });
@@ -1184,4 +1187,69 @@ export function validarContacto({ nombre, whapp }) {
   if (!w) return "Escribí el número de WhatsApp del contacto.";
   if (!normalizarWhatsApp(w)) return "El número de WhatsApp no parece válido: escribilo con código de área, por ejemplo 11 2345-6789.";
   return null;
+}
+
+// ---- Pagos realizados (detalle) --------------------------------------------------------------
+// Botón "Detalle de pagos" de Gastos y de Deuda Copani: cada pago con su fecha, monto, forma de pago y destino (a qué gasto o remito
+// fue). Sale de los pagos que ya guardan los gastos (`pagos`), no hay nada nuevo en la base.
+
+/**
+ * La forma de pago de un pago: la que se eligió al cargarlo (Efectivo, Transferencia…), o el lugar del que salió la plata si lo
+ * cargó el planificador (Mercado Pago, Galicia…) o, si no hay nada de eso, la forma de pago PREVISTA del gasto ("Manual - Galicia",
+ * aclarando que es la prevista). Vacío si no se sabe.
+ */
+export function formaDelPago(pago, gasto) {
+  const elegida = etiquetaComoSePago(pago?.forma);
+  if (elegida) return elegida;
+  if (pago?.fuente && ETIQUETAS_FUENTE[pago.fuente]) return ETIQUETAS_FUENTE[pago.fuente];
+  if (gasto?.formaPago && ETIQUETAS_FORMA[gasto.formaPago]) return `${ETIQUETAS_FORMA[gasto.formaPago]} (prevista)`;
+  return "";
+}
+
+/**
+ * Todos los pagos de una lista de gastos, el más reciente primero (los que no tienen fecha —un gasto marcado "Pagado" a mano— van al final).
+ * Cada fila: { fecha, monto, forma, destino, nota, aDeuda, manual, tipo }. `destino` es el gasto o remito al que se pagó y `aDeuda` lo que
+ * de ese pago sobró de un remito y bajó la deuda congelada (ya está incluido en `monto`). Con `soloRemitos` solo los remitos de Copani.
+ * Pasarle los gastos SIN unificar ("Remitos Copani - fecha"): se quiere ver a qué remito fue cada pago.
+ */
+export function filasDePagos(gastos, { soloRemitos = false } = {}) {
+  const filas = [];
+  for (const g of gastos) {
+    if (esRemito(g)) {
+      const d = detalleRemito(g);
+      if (d.manual > 0) filas.push({ fecha: "", monto: d.manual, forma: "", destino: g.descripcion, nota: "Marcado como pagado", aDeuda: 0, manual: true, tipo: "remito" });
+      for (const p of d.pagos) {
+        filas.push({ fecha: p.fecha, monto: p.monto, forma: formaDelPago(p, g), destino: g.descripcion, nota: p.nota ?? "", aDeuda: p.excedente, manual: false, tipo: "remito" });
+      }
+    } else if (!soloRemitos && !g.agrupado) {
+      for (const p of g.pagos ?? []) {
+        filas.push({ fecha: p.fecha, monto: p.monto, forma: formaDelPago(p, g), destino: g.descripcion, nota: p.nota ?? "", aDeuda: 0, manual: false, tipo: "gasto" });
+      }
+      const faltaba = aCentavos(g.monto - totalPagos(g));
+      if (estaPagado(g) && faltaba > 0) filas.push({ fecha: "", monto: faltaba, forma: "", destino: g.descripcion, nota: "Marcado como pagado", aDeuda: 0, manual: true, tipo: "gasto" });
+    }
+  }
+  return filas
+    .map((f, i) => ({ f, i }))
+    .sort((a, b) => (b.f.fecha || "").localeCompare(a.f.fecha || "") || a.i - b.i)
+    .map(({ f }) => f);
+}
+
+/** Los meses ("aaaa-mm", del más nuevo al más viejo) en los que hay pagos con fecha. */
+export function mesesDePagos(filas) {
+  return [...new Set(filas.filter((f) => f.fecha).map((f) => mesDe(f.fecha)))].sort().reverse();
+}
+
+/** Los pagos de un mes ("aaaa-mm") o todos ("todos", incluso los que no tienen fecha). */
+export function pagosDelMes(filas, mes) {
+  return mes === "todos" ? filas : filas.filter((f) => f.fecha && mesDe(f.fecha) === mes);
+}
+
+/** Cuántos pagos hay, cuánto suman y cuánto de eso bajó la deuda congelada. */
+export function totalesDePagos(filas) {
+  return {
+    cantidad: filas.length,
+    total: aCentavos(filas.reduce((suma, f) => suma + f.monto, 0)),
+    aDeuda: aCentavos(filas.reduce((suma, f) => suma + f.aDeuda, 0)),
+  };
 }
