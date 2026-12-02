@@ -398,3 +398,10 @@ button.whatsapp { background: #1f7a4a; border-color: #1f7a4a; color: #fff; font-
 .pagos-lista small.verde { color: var(--pagado); font-weight: 600; }
 .dato.verde strong { color: var(--pagado); }
 .resumen.uno { grid-template-columns: 1fr; }
+.pagos-lista .aplicado { display: grid; gap: 4px; }
+.pagos-lista .aplicado .rotulo { font-size: .75rem; color: var(--suave); }
+.pagos-lista .aplicado ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.pagos-lista .aplicado li { display: flex; justify-content: space-between; gap: 10px; background: var(--blanco); border-radius: 8px; padding: 5px 8px; font-size: .9rem; }
+.pagos-lista .aplicado li span { overflow-wrap: anywhere; }
+.pagos-lista .aplicado li b { white-space: nowrap; }
+.pagos-lista .aplicado li.verde { background: #e7f4e8; color: #1b5e20; }

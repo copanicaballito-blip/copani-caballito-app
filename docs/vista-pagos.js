@@ -25,8 +25,8 @@ export function htmlPagosRealizados({ filas, mes = "todos", ambito = "gastos" })
   return `
     <h2>${deuda ? "Pagos de remitos" : "Pagos realizados"}</h2>
     <p class="nota">${deuda
-      ? "Cada pago cargado a los remitos de Copani, con lo que sobró y bajó la deuda congelada."
-      : "Cada pago registrado en Gastos y en los remitos de Copani, del más reciente al más antiguo."}</p>
+      ? "Cada pago hecho a Copani (una transferencia o un pago en efectivo es uno solo), con los remitos a los que se aplicó y lo que sobró y bajó la deuda congelada."
+      : "Cada pago realizado, del más reciente al más antiguo. Un pago que se repartió entre varios remitos figura una sola vez."}</p>
     ${filas.length ? `
     <label class="mes-pagos">Mes en que se pagó
       <select id="sel-mes-pagos" aria-label="Mes en que se pagó">
@@ -41,16 +41,23 @@ export function htmlPagosRealizados({ filas, mes = "todos", ambito = "gastos" })
         : ""}
     </section>
     ${visibles.length
-      ? `<ul class="pagos-lista">${visibles.map((f) => `
+      ? `<ul class="pagos-lista">${visibles.map((f) => {
+        const unico = f.destinos.length === 1 && f.aDeuda === 0; // un solo destino y nada para la deuda: alcanza con una línea
+        return `
         <li>
           <div class="fila"><span class="pago-fecha">${f.fecha ? formatoFecha(f.fecha) : "Sin fecha"}</span><strong class="monto">${$(f.monto)}</strong></div>
           <dl class="pago-datos">
             <div><dt>Forma de pago</dt><dd>${esc(f.forma || "—")}</dd></div>
-            <div><dt>Destino</dt><dd>${esc(f.destino)}</dd></div>
+            ${unico ? `<div><dt>Destino</dt><dd>${esc(f.destinos[0].etiqueta)}</dd></div>` : ""}
           </dl>
-          ${f.aDeuda > 0 ? `<small class="verde">Incluye ${$(f.aDeuda)} que bajaron la deuda congelada (al remito: ${$(Math.round((f.monto - f.aDeuda) * 100) / 100)}).</small>` : ""}
+          ${unico ? "" : `<div class="aplicado">
+            <span class="rotulo">Se aplicó a</span>
+            <ul>${f.destinos.map((d) => `<li><span>${esc(d.etiqueta)}</span><b>${$(d.monto)}</b></li>`).join("")}${f.aDeuda > 0 ? `<li class="verde"><span>Deuda congelada</span><b>${$(f.aDeuda)}</b></li>` : ""}</ul>
+          </div>`}
           ${f.nota ? `<small>${esc(f.nota)}</small>` : ""}
-        </li>`).join("")}</ul>`
+        </li>`;
+      }).join("")}</ul>
+      ${visibles.some((f) => f.juntados) ? `<p class="nota">Los pagos de remitos cargados antes de la versión 1.6.1 con la misma fecha, forma de pago y nota se muestran juntos como un solo pago.</p>` : ""}`
       : `<p class="vacio">${cartel}</p>`}
     <div class="acciones"><button type="button" data-accion="cerrar-historial">Cerrar</button></div>`;
 }

@@ -123,6 +123,7 @@ export function agregarPago(gasto, pago) {
   const nuevoPago = { fecha: pago.fecha, monto: pago.monto };
   if (pago.forma) nuevoPago.forma = pago.forma;
   if (pago.fuente) nuevoPago.fuente = pago.fuente; // de qué lugar salió la plata (planificador): "mp", "galicia"…
+  if (pago.pagoId) nuevoPago.pagoId = pago.pagoId; // el mismo en todas las partes de UN pago repartido entre varios remitos
   if (pago.nota) nuevoPago.nota = pago.nota;
   const nuevo = { ...gasto, pagos: [...(gasto.pagos ?? []), nuevoPago] };
   if (gasto.monto > 0 && totalPagos(nuevo) >= gasto.monto) nuevo.estado = "pagado";
@@ -1024,7 +1025,7 @@ export function validarPagoDeuda({ monto, fecha, forma, nota }, detalles) {
  * Cada parte lleva el remito con su pago ya agregado (con `forma` y `nota`), cuánto se aplicó, el excedente y el saldo antes y después.
  * `detalles` son los remitos (remitosDe) y `pago` es { monto, fecha, forma?, nota? } (ya validado con validarPagoDeuda).
  */
-export function repartirPago(detalles, { monto, fecha, forma, nota, fuente }, empezarPor = null) {
+export function repartirPago(detalles, { monto, fecha, forma, nota, fuente, pagoId }, empezarPor = null) {
   let resto = monto;
   const partes = [];
   for (const d of ordenDePago(detalles, empezarPor)) {
@@ -1046,6 +1047,7 @@ export function repartirPago(detalles, { monto, fecha, forma, nota, fuente }, em
   const pago = { fecha };
   if (forma) pago.forma = forma;
   if (fuente) pago.fuente = fuente;
+  if (pagoId) pago.pagoId = pagoId;
   if (String(nota ?? "").trim()) pago.nota = String(nota).trim();
   const final = partes.map((p) => {
     const despues = agregarPago(p.detalle.gasto, { ...pago, monto: p.parte });
@@ -1207,26 +1209,49 @@ export function formaDelPago(pago, gasto) {
 }
 
 /**
- * Todos los pagos de una lista de gastos, el más reciente primero (los que no tienen fecha —un gasto marcado "Pagado" a mano— van al final).
- * Cada fila: { fecha, monto, forma, destino, nota, aDeuda, manual, tipo }. `destino` es el gasto o remito al que se pagó y `aDeuda` lo que
- * de ese pago sobró de un remito y bajó la deuda congelada (ya está incluido en `monto`). Con `soloRemitos` solo los remitos de Copani.
- * Pasarle los gastos SIN unificar ("Remitos Copani - fecha"): se quiere ver a qué remito fue cada pago.
+ * Los PAGOS de una lista de gastos (uno por pago real, no uno por remito), el más reciente primero; los que no tienen fecha (un gasto
+ * marcado "Pagado" a mano) van al final. Cada fila: { fecha, monto, forma, nota, destinos, aDeuda, manual, tipo, juntados }.
+ *  - `destinos` son los gastos o remitos a los que se aplicó: [{ etiqueta, monto }]. Un pago a varios remitos (una transferencia que se
+ *    repartió) es UNA fila con un destino por remito; `monto` es el total del pago.
+ *  - `aDeuda` es lo que sobró de los remitos y bajó la deuda congelada (ya está incluido en `monto`; no figura en `destinos`).
+ *  - Las partes de un pago repartido llevan el mismo `pagoId` (desde la versión 1.6.1). Los pagos de remitos anteriores no lo tienen: se
+ *    juntan los que coinciden en fecha, forma de pago, lugar y nota (`juntados: true`); es lo más parecido que se puede saber.
+ * Los pagos de gastos comunes se muestran uno por uno. Con `soloRemitos` solo los de remitos de Copani. Pasarle los gastos SIN unificar
+ * ("Remitos Copani - fecha"): se quiere ver a qué remito fue cada parte.
  */
 export function filasDePagos(gastos, { soloRemitos = false } = {}) {
   const filas = [];
+  const porClave = new Map(); // un pago repartido entre varios remitos → su fila
+  const sumarDestino = (fila, etiqueta, monto) => {
+    if (monto <= 0) return;
+    const ya = fila.destinos.find((d) => d.etiqueta === etiqueta);
+    if (ya) ya.monto = aCentavos(ya.monto + monto);
+    else fila.destinos.push({ etiqueta, monto });
+  };
   for (const g of gastos) {
     if (esRemito(g)) {
       const d = detalleRemito(g);
-      if (d.manual > 0) filas.push({ fecha: "", monto: d.manual, forma: "", destino: g.descripcion, nota: "Marcado como pagado", aDeuda: 0, manual: true, tipo: "remito" });
+      if (d.manual > 0) filas.push({ fecha: "", monto: d.manual, forma: "", nota: "Marcado como pagado", destinos: [{ etiqueta: g.descripcion, monto: d.manual }], aDeuda: 0, manual: true, tipo: "remito", juntados: false });
       for (const p of d.pagos) {
-        filas.push({ fecha: p.fecha, monto: p.monto, forma: formaDelPago(p, g), destino: g.descripcion, nota: p.nota ?? "", aDeuda: p.excedente, manual: false, tipo: "remito" });
+        const clave = p.pagoId ? `id:${p.pagoId}` : `h:${p.fecha}|${p.forma ?? ""}|${p.fuente ?? ""}|${p.nota ?? ""}`;
+        let fila = porClave.get(clave);
+        if (fila) {
+          fila.monto = aCentavos(fila.monto + p.monto);
+          fila.aDeuda = aCentavos(fila.aDeuda + p.excedente);
+          if (!p.pagoId) fila.juntados = true;
+        } else {
+          fila = { fecha: p.fecha, monto: aCentavos(p.monto), forma: formaDelPago(p, g), nota: p.nota ?? "", destinos: [], aDeuda: aCentavos(p.excedente), manual: false, tipo: "remito", juntados: false };
+          porClave.set(clave, fila);
+          filas.push(fila);
+        }
+        sumarDestino(fila, g.descripcion, aCentavos(p.monto - p.excedente));
       }
     } else if (!soloRemitos && !g.agrupado) {
       for (const p of g.pagos ?? []) {
-        filas.push({ fecha: p.fecha, monto: p.monto, forma: formaDelPago(p, g), destino: g.descripcion, nota: p.nota ?? "", aDeuda: 0, manual: false, tipo: "gasto" });
+        filas.push({ fecha: p.fecha, monto: p.monto, forma: formaDelPago(p, g), nota: p.nota ?? "", destinos: [{ etiqueta: g.descripcion, monto: p.monto }], aDeuda: 0, manual: false, tipo: "gasto", juntados: false });
       }
       const faltaba = aCentavos(g.monto - totalPagos(g));
-      if (estaPagado(g) && faltaba > 0) filas.push({ fecha: "", monto: faltaba, forma: "", destino: g.descripcion, nota: "Marcado como pagado", aDeuda: 0, manual: true, tipo: "gasto" });
+      if (estaPagado(g) && faltaba > 0) filas.push({ fecha: "", monto: faltaba, forma: "", nota: "Marcado como pagado", destinos: [{ etiqueta: g.descripcion, monto: faltaba }], aDeuda: 0, manual: true, tipo: "gasto", juntados: false });
     }
   }
   return filas

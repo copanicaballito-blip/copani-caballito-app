@@ -146,6 +146,15 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   en un lector de PDF de celular. Descarga: igual que el Excel (`entregarArchivo`: Compartir en iPhone, descarga normal en el resto).
   (10) QUEDÓ FUERA (no se pidió): historial de cambios de la deuda, pagos a la deuda sin remito (se resuelve con "Cargar deuda"), forma de pago en el reporte de
   Disponibilidad y Pagos, y Excel de remitos. El selector "Cómo se pagó" arranca en "Sin definir" (no se supone Transferencia).
+  (14b) UN RENGLÓN POR PAGO, NO POR REMITO (versión 1.6.1; pedido del dueño: "ordenado por pagos, no por remitos: el 28/11 se hizo una sola transferencia y se aplicó a varios remitos,
+  pero fue una sola; y luego un pago en efectivo el 1/12 de 550.000"). Un pago que se repartió entre varios remitos queda guardado como una parte en cada remito (`pagos` de cada gasto),
+  así que el detalle las vuelve a juntar: `filasDePagos` devuelve UNA fila por pago real, con `monto` = total del pago, `destinos` = [{ etiqueta, monto }] (los remitos o el gasto a los
+  que se aplicó) y `aDeuda` = lo que bajó la deuda congelada (no figura en `destinos`; la vista lo muestra como "Deuda congelada" dentro de "Se aplicó a"). Los pagos NUEVOS de un reparto
+  llevan el mismo `pagoId` en cada parte (`nuevoPagoId()` en `app.js`, lo recibe `repartirPago`/`agregarPago`; sale de "Cargar pago" y del planificador cuando paga un gasto unificado de
+  remitos): es exacto. Los pagos de remitos ANTERIORES a la 1.6.1 no tienen `pagoId`: se juntan los que coinciden en fecha, forma de pago, lugar y nota (`juntados: true`; el cuadro lo aclara
+  al pie). Es una aproximación: dos pagos distintos del mismo día, con la misma forma y sin nota, se verían como uno (ya pasó con el ejemplo del dueño: 3 remitos del 28/11 por transferencia).
+  Los pagos de gastos comunes siguen siendo uno por uno (cada gasto se paga por separado). Lo que NO cambió: el detalle de cada remito ("Detalle (n)") y el PDF "Detalle de pagos" siguen
+  mostrando una línea por remito (así es el reporte de ejemplo del dueño).
   (14) DETALLE DE PAGOS REALIZADOS (versión 1.6.0; `filasDePagos`, `formaDelPago`, `mesesDePagos`, `pagosDelMes`, `totalesDePagos` en `logica.js`, sección "Pagos realizados (detalle)";
   `docs/vista-pagos.js`; sección "Pagos realizados" de `app.js`; diálogo `#dlg-historial`): pedido del dueño: "un botón que me muestre cada pago con fecha, monto, forma de pago y destino
   del pago", en Gastos y en Deuda Copani. No hay datos nuevos en la base: sale de los `pagos` que ya guardan los gastos. Botón "Detalle de pagos" debajo del resumen de Gastos (todos los

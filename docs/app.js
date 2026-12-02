@@ -1373,10 +1373,13 @@ dlgPagos.addEventListener("click", (ev) => {
   pintarDisponibilidad();
 });
 
+/** Identificador de UN pago: lo comparten todas las partes en que se repartió entre varios remitos (así el detalle de pagos lo muestra como uno solo). */
+const nuevoPagoId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
 /** Un pago del planificador a "Remitos Copani - fecha": se reparte entre sus remitos (del más antiguo al más reciente), todos juntos o ninguno. */
 function pagarRemitosUnificados(grupo, monto, hoy, fuente) {
   const detalles = remitosDe(unicos.filter((g) => grupo.remitoIds.includes(g.id)));
-  const r = repartirPago(detalles, { monto, fecha: hoy, fuente }); // el plan no deja pagar más que el saldo: no hay excedente
+  const r = repartirPago(detalles, { monto, fecha: hoy, fuente, pagoId: nuevoPagoId() }); // el plan no deja pagar más que el saldo: no hay excedente
   for (const p of r.partes) registrarPago(p.antes, p.parte, p.saldo, p.saldoAntes);
   datos.guardarVarios(r.partes.map((p) => p.gasto)).catch(falloAlGuardar);
 }
@@ -1784,7 +1787,7 @@ function guardarPagoDeuda(f) {
     return;
   }
   // Todo se calcula antes de guardar: al guardar, la pantalla se redibuja con los remitos ya cambiados.
-  const r = repartirPago(detalles, pago, empezarPor);
+  const r = repartirPago(detalles, { ...pago, pagoId: nuevoPagoId() }, empezarPor);
   for (const p of r.partes) registrarPago(p.antes, p.parte, p.saldo, p.saldoAntes); // un aviso por remito tocado
   datos.guardarVarios(r.partes.map((p) => p.gasto)).catch(falloAlGuardar); // todos los remitos juntos, o ninguno
   dlgDeuda.close();
