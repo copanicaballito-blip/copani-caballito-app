@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { htmlConfirmarPagos, htmlDisponibilidad, partesVivas, conPuntos } from "../docs/vista-disponibilidad.js";
 import { htmlConfig, htmlContacto, htmlEstadoVersion, htmlNotificaciones, textoVistaWhapp } from "../docs/vista-config.js";
 import { agregarPago, crearRemito, gastosAPagar, hoyISO, pagosDelPlan, remitosDe } from "../docs/logica.js";
-import { htmlDeuda, htmlFormDeuda, htmlFormPago, htmlFormRemito, htmlListaRemitos, htmlFiltrosRemitos, htmlTotalesRemitos, textoVistaMonto, htmlVistaPago } from "../docs/vista-deuda.js";
+import { htmlDeuda, htmlFormDeuda, htmlFormPago, htmlFormRemito, htmlListaRemitos, htmlFiltrosRemitos, htmlTotalesRemitos, textoVistaMonto, htmlVistaPago, textoPlazoRemito } from "../docs/vista-deuda.js";
 
 const HOY = "2026-12-10";
 const g = (id, descripcion, monto, fechaPago, extra = {}) => ({ id, descripcion, monto, fechaPago, estado: "a_pagar", pagos: [], ...extra });
@@ -202,9 +202,14 @@ test("Deuda Copani: formularios (deuda, remito nuevo y editado, pago)", () => {
   assert.ok(fd.includes('value="37.912.714,47"') && fd.includes('value="2026-11-14"') && fd.includes("Se carga como $ 37.912.714,47"));
   assert.ok(htmlFormDeuda({ deuda: null, hoy: "2026-11-30" }).includes('value="2026-11-30"'));
   const fr = htmlFormRemito({ hoy: "2026-11-30" });
-  assert.ok(fr.includes("Cargar remito") && fr.includes("vencimiento 7 días después") && fr.includes('data-rid=""'));
+  assert.ok(fr.includes("Cargar remito") && fr.includes("por defecto 7 días después de la fecha del remito") && fr.includes('data-rid=""'));
+  assert.ok(fr.includes('name="vence" type="date" value="2026-12-07" data-propio="0"') && fr.includes("Plazo: 7 días desde la fecha del remito (el habitual)."), "vencimiento por defecto: 7 días");
+  assert.ok(/data-deuda="vence-habitual" hidden/.test(fr), "sin un vencimiento propio no se ofrece 'volver a 7 días'");
   const fe = htmlFormRemito({ detalle: REMITOS[1], hoy: "2026-11-30" });
   assert.ok(fe.includes("Editar remito 195") && fe.includes('value="404.300,00"') && fe.includes('data-rid="bb"'));
+  assert.ok(fe.includes('name="vence" type="date" value="2026-11-10" data-propio="0"'), "trae el vencimiento actual del remito (03/11 + 7)");
+  const feAcordado = htmlFormRemito({ detalle: { ...REMITOS[1], vence: "2026-12-30" }, hoy: "2026-11-30" });
+  assert.ok(feAcordado.includes('value="2026-12-30" data-propio="1"') && !/data-deuda="vence-habitual" hidden/.test(feAcordado) && feAcordado.includes("acuerdo distinto del habitual de 7"), "uno con otro plazo se marca como propio y ofrece volver a 7 días");
   const feNA = htmlFormRemito({ detalle: { ...REMITOS[1], nro: "N/A" }, hoy: "2026-11-30" });
   assert.ok(feNA.includes('name="nro" maxlength="20" autocomplete="off" placeholder="Ej. 189 (vacío = N/A)" value=""'), "N/A se muestra como vacío");
   const fp = htmlFormPago({ detalles: REMITOS, hoy: "2026-11-30" });
@@ -302,4 +307,13 @@ test("Deuda Copani: carteles cuando un filtro no tiene remitos, y los totales av
   assert.ok(!htmlTotalesRemitos(REMITOS).includes("Incluye también"));
   const html = htmlDeuda({ deuda: DEUDA, detalles: REMITOS, hoy: "2026-11-30" }); // por defecto Pendientes: el 195 pagado no se ve
   assert.ok(html.includes("Incluye también el remito que no se ve con este filtro."));
+});
+
+test("plazo del remito: cuántos días hay entre la fecha del remito y su vencimiento", () => {
+  assert.equal(textoPlazoRemito("2026-11-02", "2026-11-09"), "Plazo: 7 días desde la fecha del remito (el habitual).");
+  assert.equal(textoPlazoRemito("2026-11-02", "2026-12-02"), "Plazo: 30 días desde la fecha del remito (acuerdo distinto del habitual de 7).");
+  assert.equal(textoPlazoRemito("2026-11-02", "2026-11-03"), "Plazo: 1 día desde la fecha del remito (acuerdo distinto del habitual de 7).");
+  assert.equal(textoPlazoRemito("2026-11-02", "2026-11-02"), "Plazo: 0 días desde la fecha del remito (acuerdo distinto del habitual de 7).");
+  assert.match(textoPlazoRemito("2026-11-02", "2026-11-01"), /no puede ser anterior/);
+  assert.equal(textoPlazoRemito("", "2026-11-01"), "");
 });

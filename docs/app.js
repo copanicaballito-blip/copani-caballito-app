@@ -16,7 +16,7 @@ import {
 } from "./logica.js";
 import { htmlPagosRealizados } from "./vista-pagos.js";
 import {
-  htmlDeuda, htmlListaRemitos, htmlTotalesRemitos, htmlFormDeuda, htmlFormRemito, htmlFormPago, textoVistaMonto, htmlVistaPago,
+  htmlDeuda, htmlListaRemitos, htmlTotalesRemitos, htmlFormDeuda, htmlFormRemito, htmlFormPago, textoVistaMonto, htmlVistaPago, textoPlazoRemito,
 } from "./vista-deuda.js";
 import { htmlDisponibilidad, htmlConfirmarPagos, partesVivas, conPuntos } from "./vista-disponibilidad.js";
 import { htmlConfig, htmlEstadoVersion, htmlNotificaciones, textoVistaWhapp } from "./vista-config.js";
@@ -1720,6 +1720,12 @@ contenido.addEventListener("input", (ev) => {
 
 dlgDeuda.addEventListener("click", (ev) => {
   if (ev.target.closest('[data-deuda="cancelar"]')) dlgDeuda.close();
+  if (ev.target.closest('[data-deuda="vence-habitual"]')) { // vuelve al plazo habitual (7 días)
+    const f = $("#form-remito");
+    f.vence.dataset.propio = "0";
+    if (f.fecha.value) f.vence.value = sumarDias(f.fecha.value, DIAS_VENCIMIENTO_REMITO);
+    ajustarVencimiento(f.vence);
+  }
 });
 
 // Mientras se escribe un monto se muestra cómo se lee (para no equivocarse con la coma y el punto).
@@ -1729,7 +1735,25 @@ dlgDeuda.addEventListener("input", (ev) => {
   if (vista) vista.textContent = textoVistaMonto(t.value);
   for (const error of dlgDeuda.querySelectorAll(".error")) error.textContent = "";
   if (t.form?.id === "form-pago-remito") actualizarVistaPago();
+  if (t.form?.id === "form-remito") ajustarVencimiento(t);
 });
+
+/**
+ * En el formulario del remito: al cambiar la fecha del remito el vencimiento se mueve con ella (fecha + 7 días) mientras no se haya
+ * fijado a mano; al elegir un vencimiento propio queda fijo. Debajo se dice el plazo resultante.
+ */
+function ajustarVencimiento(campo) {
+  const f = campo.form;
+  if (campo.name === "fecha" && f.vence.dataset.propio !== "1" && f.fecha.value) {
+    f.vence.value = sumarDias(f.fecha.value, DIAS_VENCIMIENTO_REMITO);
+  } else if (campo.name === "vence") {
+    f.vence.dataset.propio = f.fecha.value && f.vence.value && f.vence.value !== sumarDias(f.fecha.value, DIAS_VENCIMIENTO_REMITO) ? "1" : "0";
+  }
+  const propio = f.vence.dataset.propio === "1";
+  const volver = f.querySelector('[data-deuda="vence-habitual"]');
+  if (volver) volver.hidden = !propio;
+  $("#vista-vence").textContent = textoPlazoRemito(f.fecha.value, f.vence.value);
+}
 dlgDeuda.addEventListener("change", (ev) => {
   if (ev.target.name === "empezar") actualizarVistaPago();
 });
@@ -1756,7 +1780,7 @@ function guardarDeudaCongelada(f) {
 
 function guardarRemito(f) {
   const id = f.dataset.rid || null;
-  const entrada = { nro: f.nro.value, fecha: f.fecha.value, importe: parseMonto(f.importe.value) };
+  const entrada = { nro: f.nro.value, fecha: f.fecha.value, importe: parseMonto(f.importe.value), vence: f.vence.value };
   const error = validarRemito(entrada, unicos.filter(esRemito), id);
   if (error) {
     $("#error-remito").textContent = error;
@@ -1772,7 +1796,7 @@ function guardarRemito(f) {
     aviso("Remito actualizado.");
   } else {
     datos.guardar(crearRemito(entrada, new Date().toISOString())).catch(falloAlGuardar);
-    aviso(`Remito cargado: vence el ${formatoFecha(sumarDias(entrada.fecha, DIAS_VENCIMIENTO_REMITO))} y ya figura en Gastos como “A pagar”.`);
+    aviso(`Remito cargado: vence el ${formatoFecha(entrada.vence)} y ya figura en Gastos como “A pagar”.`);
   }
   dlgDeuda.close();
 }

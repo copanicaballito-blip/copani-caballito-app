@@ -825,10 +825,14 @@ const normalizarNro = (nro) => (String(nro ?? "").trim() || NRO_SIN_NUMERO);
  * Mensaje de error en español si los datos del remito no sirven, o null. `remitos` son los ya cargados; `idActual` es el
  * remito que se está editando (para no compararlo consigo mismo). Dos remitos no pueden tener el mismo número (salvo "N/A").
  */
-export function validarRemito({ nro, fecha, importe }, remitos = [], idActual = null) {
+export function validarRemito({ nro, fecha, importe, vence }, remitos = [], idActual = null) {
   const numero = normalizarNro(nro);
   if (numero.length > NRO_MAX) return `El número de remito es muy largo (máximo ${NRO_MAX} letras).`;
   if (!fechaValida(fecha)) return "Elegí la fecha del remito.";
+  if (vence !== undefined) {
+    if (!fechaValida(vence)) return "Elegí el vencimiento del remito.";
+    if (vence < fecha) return "El vencimiento no puede ser anterior a la fecha del remito.";
+  }
   if (!esMonto(importe) || importe <= 0) return "Escribí el importe del remito, por ejemplo 98640 o 98640,50.";
   const repetido = numero !== NRO_SIN_NUMERO
     && remitos.some((r) => r.id !== idActual && String(r.remito).toLowerCase() === numero.toLowerCase());
@@ -837,12 +841,12 @@ export function validarRemito({ nro, fecha, importe }, remitos = [], idActual = 
 }
 
 /** El gasto que se guarda al cargar un remito: vence 7 días después de la fecha del remito y arranca en "A pagar". */
-export function crearRemito({ nro, fecha, importe }, ahora) {
+export function crearRemito({ nro, fecha, importe, vence }, ahora) {
   const numero = normalizarNro(nro);
   return {
     descripcion: descripcionDeRemito(numero),
     monto: importe,
-    fechaPago: sumarDias(fecha, DIAS_VENCIMIENTO_REMITO),
+    fechaPago: vence || sumarDias(fecha, DIAS_VENCIMIENTO_REMITO), // el plazo habitual son 7 días; `vence` es el acordado si es otro
     estado: "a_pagar",
     rubro: RUBRO_REMITO,
     pagos: [],
@@ -853,15 +857,16 @@ export function crearRemito({ nro, fecha, importe }, ahora) {
 }
 
 /**
- * Cambia el número, la fecha o el importe de un remito ya cargado. El vencimiento se recalcula solo si cambió la fecha
- * del remito (si alguien lo cambió a mano en Gastos y la fecha no se toca, se respeta). Si el importe cambia, el estado se
+ * Cambia el número, la fecha, el importe o el vencimiento de un remito ya cargado. Con `vence` (lo que manda el formulario) el
+ * vencimiento es ese; sin `vence`, se recalcula (fecha + 7 días) solo si cambió la fecha del remito. Si el importe cambia, el estado se
  * reacomoda: con los pagos completos pasa a "Pagado" y, si deja de estar completo, vuelve a "A pagar".
  */
-export function editarRemito(gasto, { nro, fecha, importe }) {
+export function editarRemito(gasto, { nro, fecha, importe, vence }) {
   const numero = normalizarNro(nro);
   const nuevo = { ...gasto, remito: numero, fechaRemito: fecha, monto: importe };
   if (gasto.descripcion === descripcionDeRemito(gasto.remito)) nuevo.descripcion = descripcionDeRemito(numero);
-  if (fecha !== gasto.fechaRemito) nuevo.fechaPago = sumarDias(fecha, DIAS_VENCIMIENTO_REMITO);
+  if (vence) nuevo.fechaPago = vence; // el vencimiento que se eligió (el formulario siempre lo manda)
+  else if (fecha !== gasto.fechaRemito) nuevo.fechaPago = sumarDias(fecha, DIAS_VENCIMIENTO_REMITO);
   const pagado = totalPagos(nuevo);
   if (estaPagado(nuevo) && pagado > 0 && pagado < importe && totalPagos(gasto) >= gasto.monto) nuevo.estado = "a_pagar";
   else if (!estaPagado(nuevo) && pagado > 0 && pagado >= importe) nuevo.estado = "pagado";
@@ -1094,9 +1099,10 @@ export function resumenDeuda(deuda, detalles) {
 export const PREFIJO_REMITOS = "Remitos Copani";
 
 /**
- * Reemplaza los remitos de `lista` por un gasto unificado por fecha de remito (los demás gastos quedan como están).
+ * Reemplaza los remitos de `lista` por un gasto unificado por fecha de remito y vencimiento (los demás gastos quedan como están; si los
+ * remitos de una misma fecha tienen vencimientos distintos, hay un gasto por vencimiento y el nombre aclara "(vence dd/mm/aaaa)").
  * El unificado suma los importes; lo pagado es lo aplicado a cada remito (sin los excedentes, que bajan la deuda y no el
- * remito); queda "Pagado" solo si TODOS sus remitos están pagados, y si no "A pagar". Su id es `remitos~aaaa-mm-dd`.
+ * remito); queda "Pagado" solo si TODOS sus remitos están pagados, y si no "A pagar". Su id es `remitos~aaaa-mm-dd~aaaa-mm-dd` (fecha del remito y vencimiento).
  */
 export function agruparRemitos(lista) {
   const resto = [];
@@ -1104,13 +1110,21 @@ export function agruparRemitos(lista) {
   for (const g of lista) {
     if (!esRemito(g)) {
       resto.push(g);
-    } else if (porFecha.has(g.fechaRemito)) {
-      porFecha.get(g.fechaRemito).push(g);
     } else {
-      porFecha.set(g.fechaRemito, [g]);
+      // Un gasto unificado es de UNA fecha de remito y UN vencimiento: si un remito tiene otro plazo acordado, queda en su propio gasto
+      // (así lo que vence cada día es exacto: no se cobra antes de tiempo lo que vence después).
+      const clave = `${g.fechaRemito}~${g.fechaPago}`;
+      if (porFecha.has(clave)) porFecha.get(clave).push(g);
+      else porFecha.set(clave, [g]);
     }
   }
-  const unificados = [...porFecha.entries()].map(([fechaRemito, miembros]) => {
+  const vencimientosPorFecha = new Map(); // cuántos vencimientos distintos hay para cada fecha de remito
+  for (const clave of porFecha.keys()) {
+    const fecha = clave.split("~")[0];
+    vencimientosPorFecha.set(fecha, (vencimientosPorFecha.get(fecha) ?? 0) + 1);
+  }
+  const unificados = [...porFecha.entries()].map(([clave, miembros]) => {
+    const fechaRemito = clave.split("~")[0];
     const detalles = miembros.map(detalleRemito).sort(porAntiguedad);
     const pagos = [];
     for (const d of detalles) {
@@ -1121,10 +1135,10 @@ export function agruparRemitos(lista) {
       }
     }
     return {
-      id: `remitos~${fechaRemito}`,
-      descripcion: `${PREFIJO_REMITOS} - ${formatoFecha(fechaRemito)}`,
+      id: `remitos~${clave}`,
+      descripcion: `${PREFIJO_REMITOS} - ${formatoFecha(fechaRemito)}${vencimientosPorFecha.get(fechaRemito) > 1 ? ` (vence ${formatoFecha(miembros[0].fechaPago)})` : ""}`,
       monto: aCentavos(detalles.reduce((suma, d) => suma + d.importe, 0)),
-      fechaPago: detalles.map((d) => d.vence).sort()[0],
+      fechaPago: miembros[0].fechaPago,
       estado: detalles.every((d) => d.saldo === 0) ? "pagado" : "a_pagar",
       rubro: RUBRO_REMITO,
       pagos,

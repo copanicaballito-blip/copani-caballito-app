@@ -8,7 +8,7 @@
 //  3. Detalle de remitos (Pagado en verde / Pendiente en naranja), con buscador, y los totales al pie.
 import {
   COMO_SE_PAGO, ETIQUETAS, ETIQUETAS_COMO_SE_PAGO, coincideRemito, contarRemitos, estadoDeRemito, filtrarRemitos, esMonto, etiquetaComoSePago, formatoFecha, formatoPesosCentavos,
-  numeroConComa, parseMonto, repartirPago, resumenDeuda, resumenRemitos, textoVencimiento,
+  DIAS_VENCIMIENTO_REMITO, diasHasta, numeroConComa, parseMonto, repartirPago, resumenDeuda, resumenRemitos, sumarDias, textoVencimiento,
 } from "./logica.js";
 
 const esc = (texto) =>
@@ -191,8 +191,22 @@ export function htmlFormDeuda({ deuda, hoy }) {
     </form>`;
 }
 
-/** "Cargar remito" (o "Editar remito" si viene `detalle`): Nro., fecha e importe. */
+/** Lo que dice debajo del vencimiento: el plazo en días desde la fecha del remito (7 es el habitual). */
+export function textoPlazoRemito(fecha, vence) {
+  if (!fecha || !vence) return "";
+  const n = diasHasta(vence, fecha);
+  if (n < 0) return "El vencimiento no puede ser anterior a la fecha del remito.";
+  const dias = n === 1 ? "1 día" : `${n} días`;
+  return n === DIAS_VENCIMIENTO_REMITO
+    ? `Plazo: ${dias} desde la fecha del remito (el habitual).`
+    : `Plazo: ${dias} desde la fecha del remito (acuerdo distinto del habitual de ${DIAS_VENCIMIENTO_REMITO}).`;
+}
+
+/** "Cargar remito" (o "Editar remito" si viene `detalle`): Nro., fecha, vencimiento (por defecto 7 días después, editable) e importe. */
 export function htmlFormRemito({ detalle = null, hoy }) {
+  const fecha = detalle?.fecha ?? hoy;
+  const vence = detalle?.vence ?? sumarDias(fecha, DIAS_VENCIMIENTO_REMITO);
+  const propio = vence !== sumarDias(fecha, DIAS_VENCIMIENTO_REMITO); // un vencimiento ya acordado a mano no se pisa al cambiar la fecha
   return `
     <form id="form-remito" novalidate data-rid="${esc(detalle?.id ?? "")}">
       <h2>${detalle ? `Editar remito ${esc(detalle.nro)}` : "Cargar remito"}</h2>
@@ -200,12 +214,17 @@ export function htmlFormRemito({ detalle = null, hoy }) {
         <input name="nro" maxlength="20" autocomplete="off" placeholder="Ej. 189 (vacío = N/A)" value="${esc(detalle?.nro === "N/A" ? "" : detalle?.nro ?? "")}">
       </label>
       <label>Fecha del remito
-        <input name="fecha" type="date" value="${esc(detalle?.fecha ?? hoy)}" required>
+        <input name="fecha" type="date" value="${esc(fecha)}" required>
       </label>
+      <label>Vencimiento
+        <input name="vence" type="date" value="${esc(vence)}" data-propio="${propio ? "1" : "0"}" required>
+      </label>
+      <p class="nota" id="vista-vence" aria-live="polite">${esc(textoPlazoRemito(fecha, vence))}</p>
+      <button type="button" class="enlace" data-deuda="vence-habitual"${propio ? "" : " hidden"}>Volver a ${DIAS_VENCIMIENTO_REMITO} días después de la fecha del remito</button>
       ${campoMonto("importe", detalle ? numeroConComa(detalle.importe, { siempreDecimales: true }) : "", "Importe ($)", "Ej. 98.640,00")}
       <p class="nota">${detalle
-        ? "Si cambiás la fecha, el vencimiento pasa a ser 7 días después de la nueva fecha. Los pagos cargados no se tocan."
-        : "Se agrega también a Gastos, con vencimiento 7 días después de la fecha del remito y estado “A pagar”."}</p>
+        ? "Si cambiás la fecha del remito, el vencimiento se mueve con ella (salvo que lo hayas fijado a mano). Los pagos cargados no se tocan."
+        : `Se agrega también a Gastos, con el vencimiento que elijas (por defecto ${DIAS_VENCIMIENTO_REMITO} días después de la fecha del remito) y estado “A pagar”.`}</p>
       <p class="error" id="error-remito" role="alert"></p>
       <div class="acciones">
         <button type="button" data-deuda="cancelar">Cancelar</button>

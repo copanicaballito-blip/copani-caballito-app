@@ -30,7 +30,7 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   Pago Futuro, Galicia y Efectivo (cargado por las personas), saldo o faltante, y un planificador para elegir qué gastos
   se pagan y con qué lugar, y registrar los pagos.
 - Solapa "Deuda Copani": seguimiento de la deuda con el proveedor principal "Cabaña San Ignacio" (alias Copani): deuda congelada
-  (monto + fecha, editable), remitos (Nro./fecha/importe) que también son gastos con vencimiento a 7 días y estado "A pagar", pagos
+  (monto + fecha, editable), remitos (Nro./fecha/importe/vencimiento) que también son gastos con vencimiento a 7 días por defecto (editable, para otros acuerdos) y estado "A pagar", pagos
   que se reparten en cascada entre los remitos (del más antiguo al más reciente; el remanente baja la deuda y se anota en el remito más nuevo), detalle de remitos (Pagado verde / Pendiente naranja) y
   reporte PDF ("Extraer reporte"). La lista de remitos tiene botones de filtro (Pendientes = A pagar + Vencidos, que es lo que se ve al abrir; A pagar; Vencidos; Pagados; Todos)
   además del buscador. En la solapa Gastos los remitos de una misma fecha se ven como UN solo gasto, "Remitos Copani - fecha", que es la suma de
@@ -146,6 +146,15 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   en un lector de PDF de celular. Descarga: igual que el Excel (`entregarArchivo`: Compartir en iPhone, descarga normal en el resto).
   (10) QUEDÓ FUERA (no se pidió): historial de cambios de la deuda, pagos a la deuda sin remito (se resuelve con "Cargar deuda"), forma de pago en el reporte de
   Disponibilidad y Pagos, y Excel de remitos. El selector "Cómo se pagó" arranca en "Sin definir" (no se supone Transferencia).
+  (15) VENCIMIENTO EDITABLE DE CADA REMITO (versión 1.7.0; `crearRemito`/`editarRemito`/`validarRemito` con `vence`, `textoPlazoRemito`; formulario en `vista-deuda.js`, `ajustarVencimiento` en
+  `app.js`): pedido del dueño: "Cuando cargo remitos en Deuda Copani necesito poder editar el vencimiento. Está bien que por default sea 7 días pero hay cosas que tienen otro acuerdo".
+  "Cargar remito" y "Editar remito" tienen un campo "Vencimiento" (fecha). POR DEFECTO es la fecha del remito + 7 días (`DIAS_VENCIMIENTO_REMITO`) y se MUEVE con la fecha del remito mientras no se
+  haya tocado; al elegir otro queda FIJO (`data-propio="1"`; el formulario de edición arranca así si el vencimiento ya era distinto del habitual) y aparece "Volver a 7 días después de la fecha del
+  remito". Debajo se lee el plazo en días ("Plazo: 30 días desde la fecha del remito (acuerdo distinto del habitual de 7)"). Reglas: tiene que ser una fecha válida y NO anterior a la fecha del remito
+  (el mismo día vale: pago contado). No hay campo nuevo en la base: es el `fechaPago` del gasto de siempre (`crearRemito` usa `vence` o, si no viene, fecha + 7; `editarRemito` usa `vence` y, sin él,
+  recalcula solo si cambió la fecha). Los remitos viejos no se tocan. CONSECUENCIA EN GASTOS: un gasto unificado ("Remitos Copani - fecha") es ahora de una fecha de remito Y UN vencimiento: si los
+  remitos de una misma fecha tienen vencimientos distintos van en gastos separados y el nombre lo aclara ("Remitos Copani - 14/11/2026 (vence 21/11/2026)"); su `id` pasó a ser
+  `remitos~aaaa-mm-dd~aaaa-mm-dd` (fecha del remito y vencimiento). Así "Total a pagar hoy", los vencidos y el aviso de las 8:05 siguen contando solo lo que de verdad vence ese día.
   (14b) UN RENGLÓN POR PAGO, NO POR REMITO (versión 1.6.1; pedido del dueño: "ordenado por pagos, no por remitos: el 28/11 se hizo una sola transferencia y se aplicó a varios remitos,
   pero fue una sola; y luego un pago en efectivo el 1/12 de 550.000"). Un pago que se repartió entre varios remitos queda guardado como una parte en cada remito (`pagos` de cada gasto),
   así que el detalle las vuelve a juntar: `filasDePagos` devuelve UNA fila por pago real, con `monto` = total del pago, `destinos` = [{ etiqueta, monto }] (los remitos o el gasto a los
@@ -179,7 +188,7 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   remitos siguen siendo gastos sueltos; `mezclar()` (app.js) arma `gastos = agruparRemitos(unicos) + recurrentes` y por eso la lista de Gastos, los totales, la lupa, el
   planificador de Disponibilidad y Pagos, el Excel mensual (y sus cierres) y el aviso de vencimientos de las 8:05 (`automatizacion/notificaciones.js`) ven UN gasto por fecha de
   remito. La solapa Deuda Copani, el reporte PDF y las reglas siguen trabajando con los remitos sueltos (`unicos`). "Misma fecha" = la FECHA DEL REMITO (no el vencimiento); aunque
-  haya un solo remito en esa fecha se ve como "Remitos Copani - dd/mm/aaaa". El gasto unificado tiene `agrupado: true`, `id` `remitos~aaaa-mm-dd`, `remitoIds`, `remitoNros`
+  haya un solo remito en esa fecha se ve como "Remitos Copani - dd/mm/aaaa" (desde la 1.7.0, además por vencimiento: ver el punto 15). El gasto unificado tiene `agrupado: true`, `id` `remitos~aaaa-mm-dd`, `remitoIds`, `remitoNros`
   (la lupa también busca por número de remito), monto = suma de importes, `fechaPago` = el vencimiento de sus remitos, estado "Pagado" solo si TODOS sus remitos están pagados
   (si no, "A pagar", y "Vencido" se calcula como siempre) y `pagos` = lo aplicado a cada remito (sin los excedentes, que bajan la deuda y no el remito; un remito marcado "Pagado"
   a mano cuenta como pagado). NUNCA se escribe en la base: `guardar()` lo rechaza; su detalle en Gastos es de SOLO LECTURA (lista de remitos con su saldo y un botón "Ir a Deuda Copani":

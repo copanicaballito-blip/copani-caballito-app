@@ -361,7 +361,7 @@ test("UNIFICADO: los remitos de la misma fecha se ven como un solo gasto 'Remito
   assert.equal(r[0], luz, "los gastos comunes no se tocan");
   const u = r.find((g) => g.fechaRemito === "2026-11-14");
   assert.equal(u.descripcion, "Remitos Copani - 14/11/2026");
-  assert.equal(u.id, "remitos~2026-11-14");
+  assert.equal(u.id, "remitos~2026-11-14~2026-11-21", "fecha del remito y vencimiento");
   assert.equal(u.monto, aCentavos(98640 + 941889.6 + 282852), "es la suma de los tres remitos del 14/11");
   assert.equal(u.fechaPago, "2026-11-21");
   assert.equal(u.estado, "pagado", "todos sus remitos están pagados");
@@ -492,4 +492,61 @@ test("filtrarRemitos y contarRemitos: Pendientes = A pagar + Vencidos; Todos = t
   // con el paso de los días un "A pagar" pasa a "Vencido" solo
   assert.equal(filtrarRemitos(detalles, "a_pagar", "2026-11-20").map((d) => d.nro).join(), "4");
   assert.equal(contarRemitos(detalles, "2026-11-30").a_pagar, 0);
+});
+
+// ---- Vencimiento editable de un remito -----------------------------------------------------------
+
+test("el vencimiento de un remito: 7 días por defecto, o el que se acuerde", () => {
+  const habitual = crearRemito({ nro: "1", fecha: "2026-11-02", importe: 100 }, "x");
+  assert.equal(habitual.fechaPago, "2026-11-09", "por defecto 7 días");
+  const acordado = crearRemito({ nro: "1", fecha: "2026-11-02", importe: 100, vence: "2026-12-02" }, "x");
+  assert.equal(acordado.fechaPago, "2026-12-02");
+  assert.equal(acordado.fechaRemito, "2026-11-02");
+  assert.equal(validarGasto(acordado), null);
+  const alContado = crearRemito({ nro: "2", fecha: "2026-11-02", importe: 100, vence: "2026-11-02" }, "x");
+  assert.equal(alContado.fechaPago, "2026-11-02", "puede vencer el mismo día");
+});
+
+test("validarRemito: el vencimiento tiene que ser una fecha y no anterior a la del remito", () => {
+  const ok = { nro: "9", fecha: "2026-11-02", importe: 100, vence: "2026-11-30" };
+  assert.equal(validarRemito(ok, []), null);
+  assert.equal(validarRemito({ ...ok, vence: "2026-11-02" }, []), null);
+  assert.equal(validarRemito({ nro: "9", fecha: "2026-11-02", importe: 100 }, []), null, "sin vence (llamadas viejas) sigue valiendo");
+  assert.match(validarRemito({ ...ok, vence: "" }, []), /vencimiento/);
+  assert.match(validarRemito({ ...ok, vence: "2026-02-31" }, []), /vencimiento/);
+  assert.match(validarRemito({ ...ok, vence: "2026-11-01" }, []), /no puede ser anterior/);
+});
+
+test("editarRemito con vencimiento: se respeta el que se manda, también si no cambia la fecha", () => {
+  orden = 0;
+  const g = remito("x", "400", "2026-11-02", 100); // vence 09/11
+  assert.equal(editarRemito(g, { nro: "400", fecha: "2026-11-02", importe: 100, vence: "2026-11-25" }).fechaPago, "2026-11-25");
+  assert.equal(editarRemito(g, { nro: "400", fecha: "2026-11-10", importe: 100, vence: "2026-11-25" }).fechaPago, "2026-11-25", "con fecha nueva y vencimiento elegido");
+  assert.equal(editarRemito(g, { nro: "400", fecha: "2026-11-10", importe: 100, vence: "2026-11-17" }).fechaPago, "2026-11-17");
+  assert.equal(editarRemito({ ...g, fechaPago: "2026-12-31" }, { nro: "400", fecha: "2026-11-02", importe: 100, vence: "2026-12-31" }).fechaPago, "2026-12-31");
+  assert.equal(editarRemito(g, { nro: "400", fecha: "2026-11-10", importe: 100 }).fechaPago, "2026-11-17", "sin vence se recalcula con la fecha nueva (como antes)");
+  const detalle = remitosDe([editarRemito(g, { nro: "400", fecha: "2026-11-02", importe: 100, vence: "2026-11-25" })])[0];
+  assert.equal(detalle.vence, "2026-11-25");
+  assert.equal(estadoDeRemito(detalle, "2026-11-20"), "a_pagar", "con el vencimiento acordado todavía no venció");
+  assert.equal(estadoDeRemito(detalle, "2026-11-26"), "vencido");
+});
+
+test("UNIFICADO: remitos de la misma fecha con vencimientos distintos van en gastos separados, cada uno con su fecha de pago", () => {
+  orden = 0;
+  const a = remito("a", "1", "2026-11-14", 100); // vence 21/11 (habitual)
+  const b = remito("b", "2", "2026-11-14", 200); // vence 21/11
+  const c = { ...remito("c", "3", "2026-11-14", 400), fechaPago: "2026-12-14" }; // otro acuerdo: 30 días
+  const r = agruparRemitos([a, b, c]);
+  assert.equal(r.length, 2);
+  const [corto, largo] = r.sort((x, y) => x.fechaPago.localeCompare(y.fechaPago));
+  assert.deepEqual([corto.monto, corto.fechaPago, corto.remitoIds.length], [300, "2026-11-21", 2]);
+  assert.deepEqual([largo.monto, largo.fechaPago, largo.remitoIds.length], [400, "2026-12-14", 1]);
+  assert.equal(corto.descripcion, "Remitos Copani - 14/11/2026 (vence 21/11/2026)");
+  assert.equal(largo.descripcion, "Remitos Copani - 14/11/2026 (vence 14/12/2026)");
+  assert.notEqual(corto.id, largo.id);
+  // lo que hay que pagar un día es solo lo que vence ese día
+  assert.equal(totalesAPagar(r, "2026-11-25").total, 300, "el de 30 días todavía no vence");
+  assert.equal(totalesAPagar(r, "2026-12-15").total, 700);
+  // con un solo vencimiento por fecha el nombre queda como siempre
+  assert.equal(agruparRemitos([a, b])[0].descripcion, "Remitos Copani - 14/11/2026");
 });
