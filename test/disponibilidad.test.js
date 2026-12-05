@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   FUENTES, ETIQUETAS_FUENTE, etiquetaFuente, fuenteDeFormaPago, disponiblesDe, totalDisponible, parseDisponible,
   gastosAPagar, totalesAPagar, resultadoDisponibilidad, resumenPlan, fuentePorDefecto, sugerirPlan, limpiarPlan,
-  errorDelPlan, pagosDelPlan, disponibleDespuesDePagar,
+  errorDelPlan, pagosDelPlan, disponibleDespuesDePagar, DIAS_PLAZO_INICIAL, DIAS_PLAZO_MAXIMO, normalizarDias,
 } from "../docs/logica.js";
 
 const HOY = "2026-12-10";
@@ -47,7 +47,81 @@ test("total a pagar = saldo de los vencidos + lo que vence hoy (lo de mañana, l
   assert.deepEqual(t.hoy, { cantidad: 2, saldo: 25000 + 120000 });
   assert.equal(t.total, 358000 + 145000);
   assert.equal(t.cantidad, 5);
-  assert.deepEqual(totalesAPagar([], HOY), { total: 0, cantidad: 0, vencidos: { cantidad: 0, saldo: 0 }, hoy: { cantidad: 0, saldo: 0 } });
+  assert.deepEqual(t.porVencer, { cantidad: 0, saldo: 0 }, "sin plazo no hay nada por vencer");
+  assert.deepEqual(totalesAPagar([], HOY), {
+    total: 0, cantidad: 0, dias: 0, hasta: HOY,
+    vencidos: { cantidad: 0, saldo: 0 }, hoy: { cantidad: 0, saldo: 0 }, porVencer: { cantidad: 0, saldo: 0 },
+  });
+});
+
+test("plazo: normalizarDias deja un entero de 0 a 30 y, si no es un número, 10", () => {
+  assert.equal(DIAS_PLAZO_INICIAL, 10);
+  assert.equal(DIAS_PLAZO_MAXIMO, 30);
+  assert.deepEqual([0, 1, 10, 30, "7", 4.6].map(normalizarDias), [0, 1, 10, 30, 7, 5]);
+  assert.deepEqual([-3, 31, 99, Infinity].map(normalizarDias), [0, 30, 30, 10], "se corta en 0 y en 30 (y lo que no es finito vuelve al plazo inicial)");
+  assert.deepEqual([undefined, null, "", "  ", "abc", NaN].map(normalizarDias), [10, 10, 10, 10, 10, 10], "lo que no es un número vuelve al plazo inicial");
+});
+
+test("plazo: los próximos N días suman 'por vencer'; vencido + al día + por vencer = total a pagar", () => {
+  // En GASTOS, "Cargas sociales" vence mañana (11/12). Se suman otros a 5, 10, 11 y 30 días.
+  const mas = [
+    ...GASTOS,
+    g("a5", "A 5 días", 10000, "2026-12-15"),
+    g("a10", "A 10 días", 20000, "2026-12-20"), // el último día del plazo de 10: entra
+    g("a11", "A 11 días", 40000, "2026-12-21"), // un día después: no entra con 10
+    g("a30", "A 30 días", 80000, "2027-01-09"), // el último día del plazo de 30
+    g("a31", "A 31 días", 160000, "2027-01-10"), // nunca entra
+    g("pf", "Futuro pagado", 5000, "2026-12-12", { estado: "pagado", pagos: [{ fecha: "2026-12-09", monto: 5000 }] }), // pagado: no cuenta
+    g("pp", "Futuro con pago parcial", 50000, "2026-12-13", { pagos: [{ fecha: "2026-12-09", monto: 30000 }] }), // cuenta por su saldo (20.000)
+  ];
+  const t0 = totalesAPagar(mas, HOY, 0);
+  assert.equal(t0.total, 503000, "con 0 días es exactamente el total de hoy");
+  assert.equal(t0.porVencer.saldo, 0);
+  const t10 = totalesAPagar(mas, HOY, 10);
+  assert.equal(t10.hasta, "2026-12-20");
+  assert.deepEqual(t10.vencidos, { cantidad: 3, saldo: 358000 });
+  assert.deepEqual(t10.hoy, { cantidad: 2, saldo: 145000 });
+  assert.deepEqual(t10.porVencer, { cantidad: 4, saldo: 90000 + 10000 + 20000 + 20000 }, "mañana + a 3 días (parcial) + a 5 + a 10 días");
+  assert.equal(t10.total, t10.vencidos.saldo + t10.hoy.saldo + t10.porVencer.saldo, "los tres grupos suman el total");
+  assert.equal(t10.cantidad, t10.vencidos.cantidad + t10.hoy.cantidad + t10.porVencer.cantidad);
+  assert.equal(t10.cantidad, gastosAPagar(mas, HOY, 10).length, "la lista y los totales cuentan los mismos gastos");
+  const t30 = totalesAPagar(mas, HOY, 30);
+  assert.equal(t30.hasta, "2027-01-09");
+  assert.equal(t30.porVencer.saldo, t10.porVencer.saldo + 40000 + 80000, "con 30 días entran los de 11 y 30 días, no el de 31");
+  assert.deepEqual(gastosAPagar(mas, HOY, 30).map((x) => x.id).slice(-3), ["a10", "a11", "a30"], "ordenados por fecha");
+  assert.ok(!gastosAPagar(mas, HOY, 30).some((x) => x.id === "a31" || x.id === "pf"));
+});
+
+test("plazo: sin el tercer argumento (o con uno raro) todo sigue como 'solo hoy' (lo usa el aviso de las 8:05)", () => {
+  const base = gastosAPagar(GASTOS, HOY).map((x) => x.id);
+  for (const dias of [undefined, 0, -4, NaN, "x"]) assert.deepEqual(gastosAPagar(GASTOS, HOY, dias).map((x) => x.id), base);
+  assert.ok(!base.includes("fut"), "lo de mañana no entra sin plazo");
+  assert.ok(gastosAPagar(GASTOS, HOY, 1).some((x) => x.id === "fut"), "con 1 día entra");
+});
+
+test("plazo: el cruce de mes y de año cuenta bien los días", () => {
+  const gs = [g("a", "Fin de año", 1000, "2027-01-02"), g("b", "Año nuevo", 2000, "2027-01-03")];
+  const t = totalesAPagar(gs, "2026-12-28", 5);
+  assert.equal(t.hasta, "2027-01-02");
+  assert.deepEqual(t.porVencer, { cantidad: 1, saldo: 1000 });
+});
+
+test("plazo: lo elegido en el plan que queda fuera del plazo se saca (limpiarPlan con los pendientes del plazo)", () => {
+  const plan = { fut: { fuente: "mp", monto: 90000 }, luz: { fuente: "mp", monto: 38000 } };
+  assert.deepEqual(Object.keys(limpiarPlan(plan, gastosAPagar(GASTOS, HOY, 10))).sort(), ["fut", "luz"]);
+  assert.deepEqual(Object.keys(limpiarPlan(plan, gastosAPagar(GASTOS, HOY, 0))), ["luz"], "al achicar el plazo a hoy, el de mañana sale");
+});
+
+test("plazo: 'Sugerir' y el registro de pagos incluyen lo que vence dentro del plazo", () => {
+  const disp = { mp: 1000000, mp_futuro: 0, galicia: 0, efectivo: 0 };
+  const pendientes = gastosAPagar(GASTOS, HOY, 5);
+  assert.ok(Object.hasOwn(sugerirPlan(pendientes, disp), "fut"), "se sugiere pagar el de mañana si hay plata");
+  const plan = { fut: { fuente: "mp", monto: 90000 } };
+  assert.equal(errorDelPlan(plan, pendientes, disp), null, "se puede registrar el pago de un gasto que todavía no venció");
+  assert.match(errorDelPlan(plan, gastosAPagar(GASTOS, HOY, 0), disp), /ya no está pendiente/, "pero no si el plazo ya no lo incluye");
+  const [pago] = pagosDelPlan(plan, pendientes, HOY);
+  assert.equal(pago.despues.estado, "pagado");
+  assert.deepEqual(pago.despues.pagos.at(-1), { fecha: HOY, monto: 90000, fuente: "mp" }, "el pago se anota con fecha de hoy");
 });
 
 test("un gasto que vence hoy deja de contar al pagarse, y uno de mañana empieza a contar mañana", () => {

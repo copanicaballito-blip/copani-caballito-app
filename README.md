@@ -66,12 +66,13 @@ resultados ahí, ofrece buscar en todos los meses.
 
 ## Disponibilidad y Pagos
 
-Segunda solapa (abajo): sirve para decidir qué pagar hoy sabiendo con cuánta plata contás.
+Segunda solapa (abajo): sirve para decidir qué pagar sabiendo con cuánta plata contás.
 
-1. **Total a pagar hoy:** la suma de lo que falta pagar de los gastos **vencidos** y de los que **vencen hoy**.
-2. **Disponible:** cargás cuánto hay en **Mercado Pago, Mercado Pago Futuro, Galicia y Efectivo**. Lo ven todos los usuarios. Abajo se suma solo el **total disponible** y se calcula el **saldo** (si sobra) o el **faltante** (si no alcanza).
-3. **¿Qué pagás hoy?** Tildás los gastos que vas a pagar, elegís **cuánto** (puede ser una parte) y **con qué** (de qué lugar sale). Ves al instante cuánto te queda en cada lugar; si uno se pasa, se marca en rojo y no deja registrar. **Sugerir qué pagar** arma una propuesta: paga primero lo más atrasado, con la forma de pago de cada gasto, hasta donde alcance.
-4. **Registrar pagos:** pide confirmación, anota cada pago con la fecha de hoy (un gasto que se paga completo pasa a *Pagado*) y, si lo dejás tildado, **descuenta lo pagado de lo disponible**.
+1. **Pagos a mostrar:** arriba elegís el **plazo**, de **Hoy (0)** a **30 días** (por defecto **10 días**), con el selector o con los botones ‹ y › (un día más o menos). Se ven los pagos de ese plazo y el día siguiente vuelve a 10.
+2. **Totales:** el **total a pagar** hasta ese plazo, que es la suma de tres partes: **Total vencido** (lo que ya pasó su fecha), **Total al día** (lo que vence hoy) y **Total por vencer** (lo que vence desde mañana hasta el último día del plazo). Cada uno con su cantidad de gastos. Cuenta lo que falta pagar de cada gasto (si ya pagaste una parte, solo el resto).
+3. **Disponible:** cargás cuánto hay en **Mercado Pago, Mercado Pago Futuro, Galicia y Efectivo**. Lo ven todos los usuarios. Abajo se suma solo el **total disponible** y se calcula el **saldo** (si sobra) o el **faltante** (si no alcanza) contra el total a pagar del plazo elegido.
+4. **¿Qué pagás?** La lista trae los gastos del plazo, en tres grupos: **Vencidos**, **Vencen hoy** y **Por vencer** (cada uno dice cuándo vence). Tildás los que vas a pagar, elegís **cuánto** (puede ser una parte) y **con qué** (de qué lugar sale). Ves al instante cuánto te queda en cada lugar; si uno se pasa, se marca en rojo y no deja registrar. **Sugerir qué pagar** arma una propuesta: paga primero lo más atrasado, con la forma de pago de cada gasto, hasta donde alcance. Si achicás el plazo, lo que habías tildado y queda afuera se saca (y te avisa).
+5. **Registrar pagos:** pide confirmación, anota cada pago con la fecha de hoy (también los de gastos que todavía no vencieron; un gasto que se paga completo pasa a *Pagado*) y, si lo dejás tildado, **descuenta lo pagado de lo disponible**.
 
 ## Deuda Copani
 

@@ -591,18 +591,40 @@ export function parseDisponible(texto) {
   return t === "" ? 0 : parseMonto(t);
 }
 
-/** Gastos que hay que pagar HOY: los vencidos y los que vencen hoy (sin pagar y con saldo). El más atrasado primero. */
-export function gastosAPagar(gastos, hoy) {
+/** Plazo (en días) que muestra "Disponibilidad y Pagos" al abrir, y el máximo que se puede elegir (0 = solo hoy). */
+export const DIAS_PLAZO_INICIAL = 10;
+export const DIAS_PLAZO_MAXIMO = 30;
+
+/** Lo que se escribió o se guardó como plazo -> entero de 0 a 30; si no es un número, el plazo inicial (10). */
+export function normalizarDias(valor) {
+  const n = valor == null || (typeof valor === "string" && valor.trim() === "") ? NaN : Number(valor);
+  if (!Number.isFinite(n)) return DIAS_PLAZO_INICIAL;
+  return Math.min(DIAS_PLAZO_MAXIMO, Math.max(0, Math.round(n)));
+}
+
+/**
+ * Gastos que hay que pagar: los vencidos, los que vencen hoy y, si `dias` > 0, los que vencen en los próximos `dias` días
+ * (sin pagar y con saldo). El más atrasado primero. Con `dias` = 0 (por defecto) son los de HOY.
+ */
+export function gastosAPagar(gastos, hoy, dias = 0) {
+  const limite = sumarDias(hoy, Number.isFinite(dias) && dias > 0 ? Math.trunc(dias) : 0);
   return gastos
-    .filter((g) => !estaPagado(g) && g.fechaPago <= hoy && saldoDe(g) > 0)
+    .filter((g) => !estaPagado(g) && g.fechaPago <= limite && saldoDe(g) > 0)
     .sort((a, b) => (a.fechaPago < b.fechaPago ? -1 : a.fechaPago > b.fechaPago ? 1 : a.descripcion.localeCompare(b.descripcion, "es")));
 }
 
-/** Total a pagar: la suma de los saldos de los vencidos y de los que vencen hoy, con el detalle de cada grupo. */
-export function totalesAPagar(gastos, hoy) {
-  const r = { total: 0, cantidad: 0, vencidos: { cantidad: 0, saldo: 0 }, hoy: { cantidad: 0, saldo: 0 } };
-  for (const g of gastosAPagar(gastos, hoy)) {
-    const grupo = g.fechaPago < hoy ? r.vencidos : r.hoy;
+/**
+ * Total a pagar = vencidos (fecha anterior a hoy) + al día (vencen hoy) + por vencer (desde mañana hasta `dias` días
+ * adelante), cada grupo con su cantidad y su saldo (monto menos pagos). `hasta` es la última fecha incluida.
+ */
+export function totalesAPagar(gastos, hoy, dias = 0) {
+  const r = {
+    total: 0, cantidad: 0, dias: Number.isFinite(dias) && dias > 0 ? Math.trunc(dias) : 0, hasta: hoy,
+    vencidos: { cantidad: 0, saldo: 0 }, hoy: { cantidad: 0, saldo: 0 }, porVencer: { cantidad: 0, saldo: 0 },
+  };
+  r.hasta = sumarDias(hoy, r.dias);
+  for (const g of gastosAPagar(gastos, hoy, r.dias)) {
+    const grupo = g.fechaPago < hoy ? r.vencidos : g.fechaPago === hoy ? r.hoy : r.porVencer;
     grupo.cantidad += 1;
     grupo.saldo = aCentavos(grupo.saldo + saldoDe(g));
     r.total = aCentavos(r.total + saldoDe(g));

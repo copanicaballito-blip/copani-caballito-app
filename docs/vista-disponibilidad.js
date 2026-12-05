@@ -1,13 +1,15 @@
 // Pantalla "Disponibilidad y Pagos": arma el HTML a partir del estado (app.js dibuja y atiende los toques).
 //
-//  1. Total a pagar HOY = saldo de los gastos vencidos + los que vencen hoy.
+//  0. Plazo: se elige de 0 (solo hoy) a 30 días hacia adelante (por defecto 10) y se ven los pagos de ese plazo.
+//  1. Total a pagar = saldo de los vencidos + los que vencen hoy ("al día") + los que vencen en los próximos días
+//     ("por vencer", hasta el plazo elegido). Se muestran los tres grupos y el total.
 //  2. Disponible en Mercado Pago, Mercado Pago Futuro, Galicia y Efectivo (lo cargan las personas; es compartido),
 //     su suma, y el saldo o faltante contra el total a pagar.
 //  3. Planificador: se tildan los gastos que se van a pagar, con qué fuente y cuánto; se ve cuánto queda en cada una y
 //     se registran los pagos juntos.
 import {
-  FUENTES, disponiblesDe, etiquetaFuente, etiquetaForma, formatoFecha, formatoPesos, gastosAPagar, hoyISO,
-  numeroConComa, pagadoDe, resultadoDisponibilidad, resumenPlan, saldoDe, textoVencimiento, totalesAPagar,
+  DIAS_PLAZO_MAXIMO, FUENTES, disponiblesDe, etiquetaFuente, etiquetaForma, formatoFecha, formatoPesos, gastosAPagar, hoyISO,
+  normalizarDias, numeroConComa, pagadoDe, resultadoDisponibilidad, resumenPlan, saldoDe, textoVencimiento, totalesAPagar,
 } from "./logica.js";
 
 const esc = (texto) =>
@@ -37,9 +39,45 @@ function textoQueda(sel, rp) {
   return { rojo: queda < 0, texto: queda < 0 ? `Faltan ${formatoPesos(-queda)} en ${lugar}` : `Queda en ${lugar}: ${formatoPesos(queda)}` };
 }
 
+/** "Hoy" / "1 día" / "10 días" (lo que dice cada opción del plazo). */
+export const textoPlazo = (n) => (n === 0 ? "Hoy" : n === 1 ? "1 día" : `${n} días`);
+
+/** "Hoy", "mañana" o "los próximos 10 días (hasta el 15/12/2026)": cómo se nombra el plazo en los textos. */
+function frasePlazo(dias, hasta) {
+  if (dias === 0) return "hoy";
+  return `${dias === 1 ? "mañana" : `los próximos ${dias} días`} (hasta el ${formatoFecha(hasta)})`;
+}
+
+/** El selector del plazo: ‹ [ 10 días ▾ ] › (el selector y los botones de un día; el plazo va de 0 a 30). */
+function htmlPlazo(dias, hasta) {
+  const opciones = Array.from({ length: DIAS_PLAZO_MAXIMO + 1 }, (_, n) =>
+    `<option value="${n}"${n === dias ? " selected" : ""}>${textoPlazo(n)}</option>`).join("");
+  return `
+    <section class="tarjeta disp-plazo" aria-label="Plazo de los pagos a mostrar">
+      <label for="plazo-dias">Pagos a mostrar</label>
+      <div class="plazo-control">
+        <button type="button" class="plazo-paso" data-plazo-paso="-1" data-foco="plazo-menos" aria-label="Un día menos"${dias <= 0 ? " disabled" : ""}>‹</button>
+        <select id="plazo-dias" data-plazo data-foco="plazo">${opciones}</select>
+        <button type="button" class="plazo-paso" data-plazo-paso="1" data-foco="plazo-mas" aria-label="Un día más"${dias >= DIAS_PLAZO_MAXIMO ? " disabled" : ""}>›</button>
+      </div>
+      <p class="nota">${dias === 0 ? "Solo lo vencido y lo que vence hoy." : `Lo vencido, lo que vence hoy y lo que vence en ${frasePlazo(dias, hasta)}.`} Elegí de 0 (hoy) a ${DIAS_PLAZO_MAXIMO} días.</p>
+    </section>`;
+}
+
+/** Una de las tres cajas de abajo del total: Vencido / Al día / Por vencer. */
+function cajaTotal(clase, rotulo, ayuda, grupo) {
+  return `
+    <div class="caja ${clase}">
+      <span class="rotulo">${rotulo}</span>
+      <strong>${formatoPesos(grupo.saldo)}</strong>
+      <small>${grupo.cantidad} ${grupo.cantidad === 1 ? "gasto" : "gastos"} · ${ayuda}</small>
+    </div>`;
+}
+
 function itemPlan(g, hoy, plan, rp, escrito) {
   const sel = plan[g.id];
   const vencido = g.fechaPago < hoy;
+  const clase = vencido ? "vencido" : g.fechaPago === hoy ? "hoy" : "por-vencer";
   const rel = textoVencimiento(g, hoy);
   const parcial = (g.pagos ?? []).length ? ` · Pagado ${formatoPesos(pagadoDe(g))} de ${formatoPesos(g.monto)}` : "";
   const forma = g.formaPago ? ` · ${esc(etiquetaForma(g.formaPago))}` : "";
@@ -62,7 +100,7 @@ function itemPlan(g, hoy, plan, rp, escrito) {
       </div>`;
   }
   return `
-    <li class="plan-item ${vencido ? "vencido" : "hoy"}${sel ? " elegido" : ""}">
+    <li class="plan-item ${clase}${sel ? " elegido" : ""}">
       <label class="plan-check">
         <input type="checkbox" data-plan-sel="${id}" data-foco="plan-sel:${id}"${sel ? " checked" : ""}>
         <span class="desc">${esc(g.descripcion)}</span>
@@ -77,26 +115,37 @@ function itemPlan(g, hoy, plan, rp, escrito) {
  * Las partes que dependen de lo escrito y se pueden redibujar mientras se escribe, SIN reemplazar los campos
  * (si un campo se reemplaza mientras se tipea, el navegador no avisa cuando se termina de escribir).
  */
-export function partesVivas({ gastos, hoy, disp, plan }) {
-  const t = totalesAPagar(gastos, hoy);
+export function partesVivas({ gastos, hoy, disp, plan, dias = 0 }) {
+  const plazo = normalizarDias(dias);
+  const t = totalesAPagar(gastos, hoy, plazo);
   const resultado = resultadoDisponibilidad(disp, t.total);
   const rp = resumenPlan(plan, disp);
   const quedas = {};
   for (const [id, sel] of Object.entries(plan ?? {})) quedas[id] = textoQueda(sel, rp);
 
+  // Total a pagar = Vencido + Al día + Por vencer (los tres grupos suman exactamente el total).
+  const rotuloTotal = plazo === 0
+    ? `Total a pagar hoy (${formatoFecha(hoy)})`
+    : `Total a pagar hasta el ${formatoFecha(t.hasta)} (${textoPlazo(plazo)})`;
   const total = `
-    <span>Total a pagar hoy (${formatoFecha(hoy)})</span>
+    <span>${rotuloTotal}</span>
     <strong>${formatoPesos(t.total)}</strong>
-    <p class="detalle">Vencidos: ${formatoPesos(t.vencidos.saldo)} (${t.vencidos.cantidad}) · Vencen hoy: ${formatoPesos(t.hoy.saldo)} (${t.hoy.cantidad})</p>`;
+    <p class="detalle">${t.cantidad} ${t.cantidad === 1 ? "gasto" : "gastos"} por pagar</p>
+    <div class="cajas-total">
+      ${cajaTotal("vencido", "Total vencido", "ya pasó su fecha", t.vencidos)}
+      ${cajaTotal("al-dia", "Total al día", `vencen hoy (${formatoFecha(hoy)})`, t.hoy)}
+      ${cajaTotal("por-vencer", "Total por vencer", plazo === 0 ? "sin plazo: elegí más días" : `hasta el ${formatoFecha(t.hasta)}`, t.porVencer)}
+    </div>`;
 
   const rotulo = resultado.tipo === "faltante" ? "Faltante" : "Saldo";
+  const queAlcanza = plazo === 0 ? "todo lo vencido y lo de hoy" : `todo lo vencido, lo de hoy y lo que vence ${frasePlazo(plazo, t.hasta).replace(/^los próximos/, "en los próximos")}`;
   const resultadoHtml = `
     <div class="disp-suma"><span>Total disponible</span><strong>${formatoPesos(resultado.disponible)}</strong></div>
     <div class="disp-resultado ${resultado.tipo}" role="status">
       <span>${rotulo}</span><strong>${formatoPesos(resultado.monto)}</strong>
     </div>
     <p class="nota">${resultado.tipo === "faltante"
-      ? "Lo disponible no alcanza para pagar todo lo vencido y lo de hoy."
+      ? `Lo disponible no alcanza para pagar ${queAlcanza}.`
       : "Lo disponible menos el total a pagar."}</p>`;
 
   const tabla = rp.cantidad
@@ -129,11 +178,13 @@ export function partesVivas({ gastos, hoy, disp, plan }) {
  * @param plan   { [idGasto]: { fuente, monto } }
  * @param escrito lo que se está escribiendo ahora en los campos ({ "disp:mp": "1.5", "plan:<id>": "…" })
  */
-export function htmlDisponibilidad({ gastos, hoy, disp, plan, escrito = {} }) {
-  const pendientes = gastosAPagar(gastos, hoy);
+export function htmlDisponibilidad({ gastos, hoy, disp, plan, escrito = {}, dias = 0 }) {
+  const plazo = normalizarDias(dias);
+  const pendientes = gastosAPagar(gastos, hoy, plazo);
+  const hasta = totalesAPagar([], hoy, plazo).hasta;
   const d = disponiblesDe(disp);
   const rp = resumenPlan(plan, disp);
-  const vivas = partesVivas({ gastos, hoy, disp, plan });
+  const vivas = partesVivas({ gastos, hoy, disp, plan, dias: plazo });
 
   const campos = FUENTES.map((f) => {
     const valor = escrito[`disp:${f}`] ?? (d[f] ? conPuntos(d[f]) : "");
@@ -143,23 +194,35 @@ export function htmlDisponibilidad({ gastos, hoy, disp, plan, escrito = {} }) {
       </label>`;
   }).join("");
 
+  // La lista, en tres grupos (los mismos de los totales): vencidos, vencen hoy y por vencer.
+  const grupos = [
+    { titulo: "Vencidos", lista: pendientes.filter((g) => g.fechaPago < hoy) },
+    { titulo: "Vencen hoy", lista: pendientes.filter((g) => g.fechaPago === hoy) },
+    { titulo: "Por vencer", lista: pendientes.filter((g) => g.fechaPago > hoy) },
+  ].filter((x) => x.lista.length);
+
   const planificador = pendientes.length
     ? `
-    <section class="plan" aria-label="Qué pagar hoy">
-      <h2>¿Qué pagás hoy?</h2>
-      <p class="nota">Tildá los gastos que vas a pagar y elegí con qué. Ves cuánto te queda en cada lugar antes de registrar nada. “Sugerir” paga primero lo más atrasado, con la forma de pago de cada gasto, hasta donde alcance lo disponible.</p>
+    <section class="plan" aria-label="Qué pagar${plazo === 0 ? " hoy" : ""}">
+      <h2>${plazo === 0 ? "¿Qué pagás hoy?" : `¿Qué pagás? (hasta el ${formatoFecha(hasta)})`}</h2>
+      <p class="nota">Tildá los gastos que vas a pagar y elegí con qué. Ves cuánto te queda en cada lugar antes de registrar nada. “Sugerir” paga primero lo más atrasado, con la forma de pago de cada gasto, hasta donde alcance lo disponible. Los pagos se anotan con fecha de hoy, también los de gastos que todavía no vencieron.</p>
       <div class="plan-acciones">
         <button type="button" data-accion="plan-sugerir">Sugerir qué pagar</button>
         <button type="button" data-accion="plan-limpiar"${rp.cantidad ? "" : " disabled"}>Limpiar</button>
       </div>
       <div data-vivo="tabla">${vivas.tabla}</div>
-      <ul class="plan-lista">${pendientes.map((g) => itemPlan(g, hoy, plan, rp, escrito)).join("")}</ul>
+      ${grupos.map((x) => `
+      <h3 class="plan-grupo">${x.titulo} (${x.lista.length})</h3>
+      <ul class="plan-lista">${x.lista.map((g) => itemPlan(g, hoy, plan, rp, escrito)).join("")}</ul>`).join("")}
     </section>
     <div data-vivo="barra">${vivas.barra}</div>`
-    : `<p class="vacio">No hay gastos vencidos ni que venzan hoy. No hay nada para pagar.</p>`;
+    : `<p class="vacio">${plazo === 0
+      ? "No hay gastos vencidos ni que venzan hoy. No hay nada para pagar."
+      : `No hay gastos vencidos ni que venzan ${frasePlazo(plazo, hasta).replace(/^los próximos/, "en los próximos")}. No hay nada para pagar.`}</p>`;
 
   return `
     <div class="disp">
+      ${htmlPlazo(plazo, hasta)}
       <section class="disp-total" aria-label="Total a pagar" data-vivo="total">${vivas.total}</section>
 
       <section class="tarjeta disp-fondos" aria-label="Disponible">

@@ -26,7 +26,8 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - Portada al abrir: el logo sobre el rojo de Copani y, al pie, el número de versión en letras blancas.
 - Configuración (engranaje): cambiar contraseña, cambiar email de ingreso, cerrar sesión y "Acerca de" (versión instalada,
   fecha de release y si hay otra más nueva, con botón para actualizar).
-- Solapa "Disponibilidad y Pagos": total a pagar hoy (vencidos + lo que vence hoy), lo disponible en Mercado Pago, Mercado
+- Solapa "Disponibilidad y Pagos": los próximos pagos dentro de un plazo elegible de 0 (hoy) a 30 días (por defecto 10) con cuatro totales
+  (total a pagar = vencido + al día + por vencer), lo disponible en Mercado Pago, Mercado
   Pago Futuro, Galicia y Efectivo (cargado por las personas), saldo o faltante, y un planificador para elegir qué gastos
   se pagan y con qué lugar, y registrar los pagos.
 - Solapa "Deuda Copani": seguimiento de la deuda con el proveedor principal "Cabaña San Ignacio" (alias Copani): deuda congelada
@@ -282,11 +283,25 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   cuadro; "Buscar actualizaciones" y "Actualizar ahora").
 - Solapas y "Disponibilidad y Pagos" (barra fija abajo: "Gastos" / "Disponibilidad y Pagos"; cuentas en `logica.js`, sección "Disponibilidad y
   pagos"; HTML en `docs/vista-disponibilidad.js`; eventos en `app.js`; colección `disponibilidad`, un solo documento, `actual`).
-  TOTAL A PAGAR HOY = suma del SALDO (monto - pagos) de los gastos no pagados con fecha <= hoy (vencidos de cualquier mes + los que vencen hoy,
-  incluidos los meses de gastos recurrentes). DISPONIBLES: Mercado Pago, Mercado Pago Futuro, Galicia, Efectivo (enteros >= 0, compartidos por
+  TOTAL A PAGAR = suma del SALDO (monto - pagos) de los gastos no pagados con fecha <= hoy + PLAZO (ver "PLAZO" abajo; con plazo 0 es el "total a pagar hoy"
+  de siempre: vencidos de cualquier mes + los que vencen hoy, incluidos los meses de gastos recurrentes). DISPONIBLES: Mercado Pago, Mercado Pago Futuro, Galicia, Efectivo (enteros >= 0, compartidos por
   todos; se guardan de a un campo con `setDoc(..., {merge:true})` para no pisar lo que otra persona cargó en otro lugar; muestran quién y cuándo y
   avisan si son de otro día). SALDO o FALTANTE = total disponible - total a pagar.
-  PLANIFICADOR (la opción que armé yo: el dueño pidió "armá una opción vos"): lista de los gastos a pagar hoy, del más atrasado al más reciente. Se
+  PLAZO Y CUATRO TOTALES (versión 1.8.0; `DIAS_PLAZO_INICIAL` = 10, `DIAS_PLAZO_MAXIMO` = 30, `normalizarDias`, `gastosAPagar(gastos, hoy, dias)` y `totalesAPagar(gastos, hoy, dias)`
+  en `logica.js`; `htmlPlazo`/`cajaTotal` en `vista-disponibilidad.js`; `diasPlazo`, `cambiarPlazo`, `pendientesDelPlazo` en `app.js`). PEDIDO (5/12/2026): "que en Disponibilidad y Pagos se vean
+  los próximos pagos dentro de 10 días y se muestre el total a pagar, el total vencido, el total al día y el total por vencer. Agregá un filtro de días de 0 (hoy) a 30 días y 10 días por default".
+  INTERPRETACIÓN (confirmar con el dueño): el saldo no pagado se parte en tres grupos que no se pisan y SUMAN el total: VENCIDO = fecha anterior a hoy; AL DÍA = vence HOY (no está atrasado
+  y le toca pagarse hoy); POR VENCER = vence desde mañana hasta hoy + plazo (el último día entra). TOTAL A PAGAR = vencido + al día + por vencer. "Al día" podría haberse querido decir "todo lo que no
+  está vencido" (hoy + por vencer); si el dueño lo corrige, cambiar el reparto en `totalesAPagar` y los rótulos de `partesVivas`. EL PLAZO: control de la parte de arriba (selector de "Hoy" a "30 días" y
+  botones ‹ › de un día que se frenan en los extremos; NO es un deslizador, porque la pantalla se redibuja al cambiar y se perdería el arrastre). Por defecto 10 días; con 0 la solapa se ve y
+  calcula EXACTAMENTE como antes de la 1.8.0 (lo cubren los tests). El plazo elegido se guarda junto con el plan del día (localStorage `copani-plan-v1`, campo `dias`): al recargar el mismo día
+  sigue igual y al día siguiente vuelve a 10 (no es una preferencia permanente ni se comparte). SALDO o FALTANTE = disponible - TOTAL A PAGAR DEL PLAZO (con 10 días por defecto, el número de
+  arriba ya no es solo "lo de hoy": el título dice "Total a pagar hasta el dd/mm/aaaa (10 días)" y la nota del faltante nombra el plazo; para ver solo lo de hoy, elegir 0). LA LISTA: la misma del
+  planificador pero hasta hoy + plazo, en tres grupos con título (Vencidos / Vencen hoy / Por vencer; borde rojo / azul / naranja y el texto "Vence mañana", "Vence en 5 días"); se puede tildar y
+  pagar un gasto que todavía no venció (el pago se anota con la fecha de HOY y, si completa el saldo, pasa a Pagado; "Sugerir qué pagar" también los incluye, siempre del más atrasado al más
+  reciente). Los remitos de Copani entran como siempre unificados ("Remitos Copani - fecha"), por su vencimiento. Al achicar el plazo, lo elegido en el plan que queda afuera se SACA y se avisa
+  (`cambiarPlazo` → `limpiarPlan`). No cambia nada en la base ni en las reglas. EL AVISO DE LAS 8:05 NO CAMBIA: `automatizacion/notificaciones.js` llama a `gastosAPagar` sin plazo (solo hoy).
+  PLANIFICADOR (la opción que armé yo: el dueño pidió "armá una opción vos"): lista de los gastos a pagar (hasta hoy + plazo; antes de la 1.8.0 solo hoy), del más atrasado al más reciente. Se
   tilda cada uno, con cuánto ("Pagar", puede ser una parte) y con qué lugar ("Con"). Al tildar, el lugar sugerido es el de su forma de pago
   (Mercado Pago, Galicia, Efectivo; "Mercado Pago Futuro" no tiene forma de pago propia) si alcanza; si no, el primero que alcance. Se ve EN VIVO cuánto
   queda en cada lugar (tabla, "Queda en…" por gasto y barra fija abajo; en rojo si un lugar se pasa). "Sugerir qué pagar" (`sugerirPlan`) va del más

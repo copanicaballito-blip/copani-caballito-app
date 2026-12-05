@@ -262,6 +262,23 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .disp-total span { display: block; font-size: .85rem; opacity: .9; }
 .disp-total strong { display: block; font-size: 1.9rem; line-height: 1.15; overflow-wrap: anywhere; }
 .disp-total .detalle { margin: 6px 0 0; font-size: .85rem; opacity: .92; }
+/* Los tres grupos del total (vencido + al día + por vencer): una fila cada uno, con el borde del color de su grupo. */
+.cajas-total { display: grid; gap: 8px; margin-top: 12px; }
+.disp-total .caja { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 0 12px; background: rgba(255, 255, 255, .13); border-left: 6px solid #fff; border-radius: 10px; padding: 8px 12px; }
+.disp-total .caja .rotulo { font-size: .95rem; font-weight: 700; opacity: 1; }
+.disp-total .caja strong { font-size: 1.2rem; line-height: 1.2; text-align: right; white-space: nowrap; }
+.disp-total .caja small { grid-column: 1 / -1; font-size: .8rem; opacity: .9; }
+.disp-total .caja.vencido { border-left-color: #ff8a80; }
+.disp-total .caja.al-dia { border-left-color: #82b1ff; }
+.disp-total .caja.por-vencer { border-left-color: #ffcc80; }
+/* Plazo: de 0 (hoy) a 30 días */
+.disp-plazo { margin-bottom: 12px; }
+.disp-plazo label { display: block; font-weight: 700; margin: 0 0 6px; }
+.plazo-control { display: flex; align-items: stretch; gap: 8px; }
+.plazo-control select { flex: 1; width: auto; min-width: 0; min-height: 48px; margin-top: 0; font-size: 1.1rem; font-weight: 600; text-align: center; text-align-last: center; }
+.plazo-paso { flex: 0 0 52px; min-height: 48px; font-size: 1.6rem; line-height: 1; padding: 0; }
+.plazo-paso:disabled { opacity: .4; cursor: default; }
+.disp-plazo .nota { margin: 8px 0 0; }
 .disp-fondos { margin-bottom: 14px; }
 .disp-fondos label { margin-bottom: 10px; }
 .disp-fondos .campo { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
@@ -288,6 +305,9 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .plan-item { background: var(--blanco); border: 1px solid var(--borde); border-left-width: 8px; border-radius: 12px; padding: 4px 12px 10px; }
 .plan-item.vencido { border-left-color: var(--vencido); }
 .plan-item.hoy { border-left-color: #1a73e8; background: #f4f8ff; }
+.plan-item.por-vencer { border-left-color: var(--a_pagar); }
+.plan-grupo { margin: 14px 0 6px; font-size: .95rem; color: var(--suave); }
+.plan-grupo:first-of-type { margin-top: 8px; }
 .plan-item.elegido { box-shadow: 0 0 0 2px var(--marron); }
 .plan-check { display: flex; align-items: center; gap: 12px; min-height: 48px; margin: 0; color: var(--texto); font-size: 1rem; }
 .plan-check input { width: 26px; height: 26px; flex: 0 0 auto; accent-color: var(--marron); }

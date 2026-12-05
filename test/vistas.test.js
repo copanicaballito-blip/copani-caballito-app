@@ -58,7 +58,9 @@ test("partes vivas: total, resultado, tabla y barra coinciden con las cuentas", 
   const plan = { b: { fuente: "mp", monto: 38000 }, "a~2026-11": { fuente: "galicia", monto: 100000 } };
   const p = partesVivas({ gastos: GASTOS, hoy: HOY, disp: DISP, plan });
   assert.match(p.total, /\$ 138\.000/);
-  assert.match(p.total, /Vencidos: \$ 100\.000 \(1\) · Vencen hoy: \$ 38\.000 \(1\)/);
+  assert.match(p.total, /Total vencido<\/span>\s*<strong>\$ 100\.000<\/strong>\s*<small>1 gasto · ya pasó su fecha/);
+  assert.match(p.total, /Total al día<\/span>\s*<strong>\$ 38\.000<\/strong>\s*<small>1 gasto · vencen hoy \(10\/12\/2026\)/);
+  assert.match(p.total, /Total por vencer<\/span>\s*<strong>\$ 0<\/strong>\s*<small>0 gastos · sin plazo: elegí más días/);
   assert.match(p.resultado, /Faltante[\s\S]*\$ 18\.000/);
   assert.match(p.tabla, /Galicia<\/td><td>\$ 70\.000<\/td><td>\$ 100\.000<\/td><td class="rojo">-\$ 30\.000/);
   assert.match(p.barra, /Elegido para pagar<\/span><strong>\$ 138\.000/);
@@ -68,6 +70,68 @@ test("partes vivas: total, resultado, tabla y barra coinciden con las cuentas", 
   assert.deepEqual(p.quedas["a~2026-11"], { rojo: true, texto: "Faltan $ 30.000 en Galicia" });
   assert.equal(partesVivas({ gastos: GASTOS, hoy: HOY, disp: DISP, plan: {} }).barra, "", "sin nada elegido no hay barra");
   assert.equal(partesVivas({ gastos: GASTOS, hoy: HOY, disp: DISP, plan: {} }).tabla, "");
+});
+
+// Para el plazo: lo de HOY (10/12) más gastos que vencen mañana, a 5, a 10 y a 11 días, y uno ya pagado.
+const GASTOS_PLAZO = [
+  ...GASTOS,
+  g("m", "Mañana", 10000, "2026-12-11"),
+  g("c5", "A cinco", 20000, "2026-12-15", { pagos: [{ fecha: "2026-12-09", monto: 5000 }] }), // saldo 15.000
+  g("c10", "A diez", 40000, "2026-12-20"),
+  g("c11", "A once", 80000, "2026-12-21"),
+  g("pg", "Pagado a futuro", 7000, "2026-12-12", { estado: "pagado", pagos: [{ fecha: "2026-12-09", monto: 7000 }] }),
+];
+
+test("Disponibilidad con plazo: el selector va de 0 (Hoy) a 30 días y marca el elegido; ‹ y › se frenan en los extremos", () => {
+  const html = htmlDisponibilidad({ gastos: GASTOS_PLAZO, hoy: HOY, disp: DISP, plan: {}, dias: 10 });
+  const opciones = [...html.matchAll(/<option value="(\d+)"( selected)?>([^<]+)<\/option>/g)].filter((m) => Number(m[1]) <= 30 && /^(Hoy|\d+ días?)$/.test(m[3]));
+  assert.equal(opciones.length, 31, "31 opciones: 0 a 30");
+  assert.deepEqual([opciones[0][3], opciones[1][3], opciones[10][3], opciones[30][3]], ["Hoy", "1 día", "10 días", "30 días"]);
+  assert.deepEqual(opciones.filter((m) => m[2]).map((m) => m[1]), ["10"], "solo el plazo elegido está marcado");
+  assert.ok(html.includes('data-plazo-paso="-1"') && html.includes('data-plazo-paso="1"'));
+  assert.ok(!/data-plazo-paso="-1"[^>]*disabled/.test(html) && !/data-plazo-paso="1"[^>]*disabled/.test(html), "en 10 días se puede mover para los dos lados");
+  assert.match(htmlDisponibilidad({ gastos: GASTOS_PLAZO, hoy: HOY, disp: DISP, plan: {}, dias: 0 }), /data-plazo-paso="-1"[^>]*disabled/, "en 0 no se puede bajar");
+  assert.match(htmlDisponibilidad({ gastos: GASTOS_PLAZO, hoy: HOY, disp: DISP, plan: {}, dias: 30 }), /data-plazo-paso="1"[^>]*disabled/, "en 30 no se puede subir");
+  assert.ok(htmlDisponibilidad({ gastos: GASTOS_PLAZO, hoy: HOY, disp: DISP, plan: {}, dias: 99 }).includes('<option value="30" selected>'), "un plazo fuera de rango se corta en 30");
+  assert.ok(htmlDisponibilidad({ gastos: GASTOS_PLAZO, hoy: HOY, disp: DISP, plan: {}, dias: "x" }).includes('<option value="10" selected>'), "uno que no es un número vuelve a 10");
+});
+
+test("Disponibilidad con plazo de 10 días: total a pagar, vencido, al día y por vencer", () => {
+  const p = partesVivas({ gastos: GASTOS_PLAZO, hoy: HOY, disp: DISP, plan: {}, dias: 10 });
+  // vencido 100.000 + al día 38.000 + por vencer (mañana 10.000 + a cinco 15.000 + a diez 40.000 = 65.000) = 203.000; "A once" y el pagado no entran
+  assert.match(p.total, /Total a pagar hasta el 20\/12\/2026 \(10 días\)<\/span>\s*<strong>\$ 203\.000<\/strong>/);
+  assert.match(p.total, /Total vencido<\/span>\s*<strong>\$ 100\.000<\/strong>\s*<small>1 gasto/);
+  assert.match(p.total, /Total al día<\/span>\s*<strong>\$ 38\.000<\/strong>\s*<small>1 gasto · vencen hoy/);
+  assert.match(p.total, /Total por vencer<\/span>\s*<strong>\$ 65\.000<\/strong>\s*<small>3 gastos · hasta el 20\/12\/2026/);
+  assert.match(p.total, /5 gastos por pagar/);
+  assert.match(p.resultado, /Faltante[\s\S]*\$ 83\.000/, "el faltante se calcula contra el total del plazo: 120.000 disponibles - 203.000");
+  assert.match(p.resultado, /no alcanza para pagar todo lo vencido, lo de hoy y lo que vence en los próximos 10 días/);
+  assert.equal(partesVivas({ gastos: GASTOS_PLAZO, hoy: HOY, disp: DISP, plan: {}, dias: 1 }).total.match(/Total a pagar hasta el [^<]+/)[0], "Total a pagar hasta el 11/12/2026 (1 día)");
+});
+
+test("Disponibilidad con plazo: la lista muestra los gastos de cada grupo, los de más allá del plazo no, y nada se rompe", () => {
+  const html = htmlDisponibilidad({ gastos: GASTOS_PLAZO, hoy: HOY, disp: DISP, plan: { m: { fuente: "mp", monto: 10000 } }, dias: 10 });
+  assert.equal((html.match(/data-plan-sel="/g) ?? []).length, 5, "vencido + hoy + 3 por vencer");
+  assert.ok(!html.includes('data-plan-sel="c11"') && !html.includes('data-plan-sel="pg"'), "ni el de 11 días ni el ya pagado");
+  assert.match(html, /<h3 class="plan-grupo">Vencidos \(1\)<\/h3>[\s\S]*<h3 class="plan-grupo">Vencen hoy \(1\)<\/h3>[\s\S]*<h3 class="plan-grupo">Por vencer \(3\)<\/h3>/);
+  assert.ok(html.includes("¿Qué pagás? (hasta el 20/12/2026)"));
+  assert.match(html, /class="plan-item por-vencer elegido"[\s\S]*Vence mañana/, "cada gasto dice cuándo vence y el elegido se marca");
+  assert.ok(html.includes("Vence en 5 días") && html.includes("Vence en 10 días"));
+  assert.ok(html.includes("también los de gastos que todavía no vencieron"), "avisa que el pago se anota con la fecha de hoy");
+  assert.ok(!/\bundefined\b|NaN|\[object/.test(html));
+  const hoy = htmlDisponibilidad({ gastos: GASTOS_PLAZO, hoy: HOY, disp: DISP, plan: {}, dias: 0 });
+  assert.equal((hoy.match(/data-plan-sel="/g) ?? []).length, 2, "con 0 días solo lo vencido y lo de hoy, como antes");
+  assert.ok(hoy.includes("¿Qué pagás hoy?") && !hoy.includes("Por vencer ("));
+  assert.ok(hoy.includes("Solo lo vencido y lo que vence hoy."));
+});
+
+test("Disponibilidad con plazo: si no hay nada en el plazo lo dice con el plazo elegido", () => {
+  const futuro = [g("x", "Lejos", 1000, "2027-02-01")];
+  assert.ok(htmlDisponibilidad({ gastos: futuro, hoy: HOY, disp: null, plan: {}, dias: 10 }).includes("No hay gastos vencidos ni que venzan en los próximos 10 días (hasta el 20/12/2026). No hay nada para pagar."));
+  assert.ok(htmlDisponibilidad({ gastos: futuro, hoy: HOY, disp: null, plan: {}, dias: 1 }).includes("ni que venzan mañana (hasta el 11/12/2026)"));
+  const sin = htmlDisponibilidad({ gastos: futuro, hoy: HOY, disp: null, plan: {}, dias: 10 });
+  assert.ok(!sin.includes("data-plan-sel") && sin.includes("data-plazo"), "sin gastos igual se puede cambiar el plazo");
+  assert.match(sin, /Total por vencer<\/span>\s*<strong>\$ 0<\/strong>/, "los cuatro totales aparecen aunque estén en cero");
 });
 
 test("confirmación de pagos: resume qué se paga, con qué y cómo queda", () => {

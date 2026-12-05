@@ -7,7 +7,7 @@ import {
   expandirRecurrentes, crearSerie, aplicarEdicion, conOcurrencia, dejarDeRepetir, filasDelMes,
   agregarPago, quitarPago, textoVencimiento, formatoPesos, formatoFecha,
   parseMonto, validarGasto, validarPago, venceHoy,
-  FUENTES, gastosAPagar, fuentePorDefecto, sugerirPlan, limpiarPlan, errorDelPlan, pagosDelPlan,
+  FUENTES, gastosAPagar, fuentePorDefecto, sugerirPlan, limpiarPlan, errorDelPlan, pagosDelPlan, DIAS_PLAZO_INICIAL, normalizarDias,
   disponibleDespuesDePagar, resumenPlan, parseDisponible, disponiblesDe, eventoDePago, montoAlMarcarPagado,
   esRemito, remitosDe, crearRemito, editarRemito, validarRemito, validarPagoDeuda, repartirPago, validarDeuda, etiquetaComoSePago,
   formatoPesosCentavos, sumarDias, DIAS_VENCIMIENTO_REMITO, numeroConComa, agruparRemitos,
@@ -75,6 +75,7 @@ let filtroRemitos = "pendientes"; // botón de filtro de Deuda Copani: "pendient
 const remitosAbiertos = new Set(); // remitos con el detalle de pagos desplegado
 let plan = {}; // lo que se piensa pagar hoy: { [idGasto]: { fuente, monto } }
 let planDia = hoyISO(); // día al que corresponde el plan (al cambiar el día se borra)
+let diasPlazo = DIAS_PLAZO_INICIAL; // plazo de "Disponibilidad y Pagos": cuántos días hacia adelante se muestran los pagos (0 a 30)
 let escrito = {}; // lo que se está escribiendo en los campos de Disponibilidad (para no pisarlo al redibujar)
 let puedeCambiarEmail = null; // null = comprobando; true = la persona ya está registrada por identificador; false = las reglas no lo permiten todavía
 const CLAVE_PLAN = "copani-plan-v1";
@@ -129,7 +130,8 @@ async function iniciar() {
     notif = u && datos.soportaNotificaciones ? crearNotificaciones({ ventana: window, datos, email: u.email }) : null;
     estadoNotif = notif ? { tipo: "revisando" } : { tipo: "no-soportado", motivo: "demo" };
     pintarAvisoNotif();
-    plan = u ? leerPlan() : {};
+    diasPlazo = DIAS_PLAZO_INICIAL;
+    plan = u ? leerPlan() : {}; // (leerPlan también recupera el plazo elegido hoy)
     listoGastos = listoRec = listoCierres = false;
     cargando = Boolean(u);
     if (u) {
@@ -1144,28 +1146,33 @@ $("#pestanas").addEventListener("click", (ev) => {
 // ---- Disponibilidad y Pagos ------------------------------------------------------------------
 // Ver docs/vista-disponibilidad.js (cómo se ve) y "Disponibilidad y pagos" en docs/logica.js (las cuentas).
 
+/** Lee el plan guardado (solo vale el de hoy) y, junto con él, el plazo elegido (queda en `diasPlazo`; si no hay, 10 días). */
 function leerPlan() {
   try {
     const guardado = JSON.parse(localStorage.getItem(CLAVE_PLAN) ?? "null");
-    return guardado?.dia === hoyISO() && guardado.plan && typeof guardado.plan === "object" ? guardado.plan : {};
+    const deHoy = guardado?.dia === hoyISO();
+    diasPlazo = deHoy ? normalizarDias(guardado.dias) : DIAS_PLAZO_INICIAL;
+    return deHoy && guardado.plan && typeof guardado.plan === "object" ? guardado.plan : {};
   } catch {
+    diasPlazo = DIAS_PLAZO_INICIAL;
     return {};
   }
 }
 
 function guardarPlan() {
-  try { localStorage.setItem(CLAVE_PLAN, JSON.stringify({ dia: hoyISO(), plan })); } catch { /* sin almacenamiento: el plan vive hasta cerrar la app */ }
+  try { localStorage.setItem(CLAVE_PLAN, JSON.stringify({ dia: hoyISO(), plan, dias: diasPlazo })); } catch { /* sin almacenamiento: el plan vive hasta cerrar la app */ }
 }
 
 function pintarDisponibilidad() {
   const hoy = hoyISO();
-  if (planDia !== hoy) { // pasó la medianoche: el plan era "de hoy"
+  if (planDia !== hoy) { // pasó la medianoche: el plan y el plazo eran "de hoy"
     plan = {};
     escrito = {};
     planDia = hoy;
+    diasPlazo = DIAS_PLAZO_INICIAL;
     guardarPlan();
   }
-  plan = limpiarPlan(plan, gastosAPagar(gastos, hoy)); // sale lo que ya no corresponde (p. ej. lo que pagó otra persona)
+  plan = limpiarPlan(plan, gastosAPagar(gastos, hoy, diasPlazo)); // sale lo que ya no corresponde (p. ej. lo que pagó otra persona)
 
   // Mientras se escribe, el campo no pierde el foco ni el cursor al redibujar.
   const activo = document.activeElement;
@@ -1173,7 +1180,7 @@ function pintarDisponibilidad() {
   let cursor = null;
   try { cursor = activo?.selectionStart ?? null; } catch { cursor = null; }
 
-  contenido.innerHTML = htmlDisponibilidad({ gastos, hoy, disp, plan, escrito });
+  contenido.innerHTML = htmlDisponibilidad({ gastos, hoy, disp, plan, escrito, dias: diasPlazo });
 
   if (foco) {
     const el = [...contenido.querySelectorAll("[data-foco]")].find((e) => e.dataset.foco === foco);
@@ -1190,7 +1197,7 @@ function pintarDisponibilidad() {
  * escribir y el monto no se guardaría.
  */
 function actualizarVivo() {
-  const partes = partesVivas({ gastos, hoy: hoyISO(), disp, plan });
+  const partes = partesVivas({ gastos, hoy: hoyISO(), disp, plan, dias: diasPlazo });
   const poner = (nombre, html) => {
     const lugar = contenido.querySelector(`[data-vivo="${nombre}"]`);
     if (lugar && lugar.innerHTML !== html) lugar.innerHTML = html;
@@ -1231,12 +1238,29 @@ function guardarDisponible(fuente) {
   datos.guardarDisponibilidad({ [fuente]: valor }).catch(falloAlGuardar);
 }
 
-function pendientesDeHoy() {
-  return gastosAPagar(gastos, hoyISO());
+/** Los gastos a pagar con el plazo elegido: vencidos, de hoy y los que vencen en los próximos `diasPlazo` días. */
+function pendientesDelPlazo() {
+  return gastosAPagar(gastos, hoyISO(), diasPlazo);
+}
+
+/** Cambia el plazo (0 a 30 días). Lo elegido en el plan que queda fuera del nuevo plazo se saca, y se avisa. */
+function cambiarPlazo(valor) {
+  const nuevo = normalizarDias(valor);
+  if (nuevo === diasPlazo) return pintarDisponibilidad();
+  diasPlazo = nuevo;
+  const antes = Object.keys(plan);
+  plan = limpiarPlan(plan, pendientesDelPlazo());
+  const quitados = antes.filter((id) => !(id in plan));
+  for (const id of quitados) delete escrito[`plan:${id}`];
+  guardarPlan();
+  pintarDisponibilidad();
+  if (quitados.length) {
+    aviso(`Se ${quitados.length === 1 ? "quitó 1 gasto elegido que queda" : `quitaron ${quitados.length} gastos elegidos que quedan`} fuera del plazo de ${nuevo === 0 ? "hoy" : `${nuevo} ${nuevo === 1 ? "día" : "días"}`}.`);
+  }
 }
 
 function alternarGasto(id, marcado) {
-  const g = pendientesDeHoy().find((x) => x.id === id);
+  const g = pendientesDelPlazo().find((x) => x.id === id);
   if (!g) return pintarDisponibilidad();
   if (marcado) {
     plan = { ...plan, [id]: { fuente: fuentePorDefecto(g, disp, plan), monto: saldoDe(g) } };
@@ -1255,7 +1279,7 @@ function cambiarMontoPlan(id) {
   if (!(clave in escrito)) return;
   const texto = escrito[clave];
   delete escrito[clave];
-  const g = pendientesDeHoy().find((x) => x.id === id);
+  const g = pendientesDelPlazo().find((x) => x.id === id);
   if (!g || !plan[id]) return pintarDisponibilidad();
   const valor = parseMonto(texto);
   const saldo = saldoDe(g);
@@ -1298,6 +1322,7 @@ const terminarCampo = (ev) => {
 };
 contenido.addEventListener("change", (ev) => {
   const t = ev.target;
+  if (t.dataset?.plazo !== undefined) return cambiarPlazo(t.value);
   if (t.dataset?.planSel !== undefined) return alternarGasto(t.dataset.planSel, t.checked);
   if (t.dataset?.planFuente !== undefined && plan[t.dataset.planFuente] && FUENTES.includes(t.value)) {
     plan = { ...plan, [t.dataset.planFuente]: { ...plan[t.dataset.planFuente], fuente: t.value } };
@@ -1311,9 +1336,11 @@ contenido.addEventListener("focusout", (ev) => {
 });
 
 contenido.addEventListener("click", (ev) => {
+  const paso = ev.target.closest("[data-plazo-paso]");
+  if (paso) return cambiarPlazo(diasPlazo + Number(paso.dataset.plazoPaso)); // ‹ y › del plazo: un día menos / un día más
   const accion = ev.target.closest("[data-accion]")?.dataset.accion;
   if (accion === "plan-sugerir") {
-    plan = sugerirPlan(pendientesDeHoy(), disp);
+    plan = sugerirPlan(pendientesDelPlazo(), disp);
     escrito = {};
     guardarPlan();
     pintarDisponibilidad();
@@ -1324,7 +1351,7 @@ contenido.addEventListener("click", (ev) => {
     guardarPlan();
     pintarDisponibilidad();
   } else if (accion === "plan-registrar") {
-    const pendientes = pendientesDeHoy();
+    const pendientes = pendientesDelPlazo();
     const error = errorDelPlan(plan, pendientes, disp);
     if (error) return aviso(error);
     $("#pagos-cuerpo").innerHTML = htmlConfirmarPagos({ pagos: pagosDelPlan(plan, pendientes, hoyISO()), disp, hoy: hoyISO() });
@@ -1337,7 +1364,7 @@ dlgPagos.addEventListener("click", (ev) => {
   if (accion === "pagos-cancelar") return dlgPagos.close();
   if (accion !== "pagos-confirmar") return;
   const hoy = hoyISO();
-  const pendientes = pendientesDeHoy(); // se vuelve a comprobar con lo que hay ahora (otra persona pudo haber pagado algo)
+  const pendientes = pendientesDelPlazo(); // se vuelve a comprobar con lo que hay ahora (otra persona pudo haber pagado algo)
   const error = errorDelPlan(plan, pendientes, disp);
   if (error) {
     $("#error-pagos").textContent = error;
