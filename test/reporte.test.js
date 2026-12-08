@@ -188,6 +188,18 @@ test("reporte: tres hojas, con el detalle, los totales y los pagos parciales", (
   assert.match(pagos, /<v>100000<\/v>/);
 });
 
+test("reporte: el pago que se anota al marcar 'Pagado' (manual) no entra en la hoja de pagos parciales, pero el gasto sigue contando como pagado", () => {
+  const base = { id: "a", descripcion: "Luces", monto: 5000, fechaPago: "2026-12-08", estado: "pagado", pagos: [] };
+  const conPago = { ...base, pagos: [{ fecha: "2026-12-09", monto: 5000, manual: true }] };
+  const hoja = (gs) => texto(leerZip(crearReporteXlsx({ mes: "2026-12", filas: filasDelMes(gs, "2026-12", HOY), generadoEn: "2026-12-10T15:30:00.000Z" }))["xl/worksheets/sheet3.xml"]);
+  assert.equal(hoja([conPago]), hoja([base]), "la hoja Pagos es la de siempre");
+  assert.ok(hoja([conPago]).includes("Sin pagos parciales registrados."));
+  const resumen = (gs) => texto(leerZip(crearReporteXlsx({ mes: "2026-12", filas: filasDelMes(gs, "2026-12", HOY), generadoEn: "2026-12-10T15:30:00.000Z" }))["xl/worksheets/sheet1.xml"]);
+  assert.equal(resumen([conPago]), resumen([base]), "y el resumen (pagado / saldo) no cambia");
+  const real = { ...base, pagos: [{ fecha: "2026-12-09", monto: 2000 }] };
+  assert.ok(hoja([real]).includes("Luces"), "los pagos parciales cargados a mano siguen figurando");
+});
+
 test("reporte: un mes en curso lo dice, y un mes sin gastos no rompe nada", () => {
   const filas = filasDelMes(gastosDeEjemplo(), "2026-12", HOY);
   const vivo = leerZip(crearReporteXlsx({ mes: "2026-12", filas, generadoEn: "2026-12-10T15:30:00.000Z" }));

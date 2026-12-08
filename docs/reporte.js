@@ -104,8 +104,9 @@ export function crearReporteXlsx({ mes, filas, cerradoEn, generadoEn }) {
   };
 
   // ---- Hoja 3: Pagos parciales ----
+  // (El pago que se anota al marcar "Pagado" con el botón no es un pago parcial: la hoja sigue siendo la de siempre.)
   const pagos = filas
-    .flatMap((f) => f.pagos.map((p) => ({ ...p, descripcion: f.descripcion, fechaPago: f.fechaPago })))
+    .flatMap((f) => f.pagos.filter((p) => !p.manual).map((p) => ({ ...p, descripcion: f.descripcion, fechaPago: f.fechaPago })))
     .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.descripcion.localeCompare(b.descripcion, "es"));
   const hojaPagos = {
     nombre: "Pagos",

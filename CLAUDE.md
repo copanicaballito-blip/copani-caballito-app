@@ -170,8 +170,17 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   del pago", en Gastos y en Deuda Copani. No hay datos nuevos en la base: sale de los `pagos` que ya guardan los gastos. Botón "Detalle de pagos" debajo del resumen de Gastos (todos los
   pagos: gastos comunes, meses de recurrentes y remitos) y en la solapa Deuda Copani (solo remitos, con lo que bajó la deuda). Cada pago: FECHA, MONTO, FORMA DE PAGO y DESTINO (el gasto o el
   remito al que fue; se arma con los gastos SIN unificar, así se ve el remito exacto). Del más reciente al más antiguo, con "Total pagado" y un filtro por MES EN QUE SE PAGÓ (por defecto "Todos los
-  meses"; es el mes del pago, no el del vencimiento). Un pago de remito que superó el saldo muestra "Incluye $ X que bajaron la deuda congelada (al remito: $ Y)". Un gasto marcado "Pagado" a mano
-  (el botón no guarda pago ni fecha) figura como "Marcado como pagado", sin fecha, con lo que faltaba. FORMA DE PAGO: antes un pago parcial no guardaba cómo se hizo; ahora (a) el formulario de
+  meses"; es el mes del pago, no el del vencimiento). Un pago de remito que superó el saldo muestra "Incluye $ X que bajaron la deuda congelada (al remito: $ Y)". GASTOS MARCADOS "PAGADO" A MANO (versión 1.8.1;
+  `marcarComoPagado`, `desmarcarPagado` en `logica.js`): PEDIDO (8/12/2026): "en el detalle de pagos no aparecen pagos como Luces Led, IVESS o Agustina Gagliardi... necesito poder entrar a detalle de pagos y
+  verlo completo". CAUSA: marcar "Pagado" (botón, formulario o recurrente) solo cambiaba `estado`: no guardaba ningún pago ni la fecha; `filasDePagos` armaba una fila sin fecha y el filtro por mes
+  (`pagosDelMes`, que usa la fecha del pago) la descartaba, así que esos gastos nunca figuraban en ningún mes (ni sumaban en el total de un mes). ARREGLO, dos partes: (A) DE AHORA EN MÁS, marcar "Pagado"
+  (botón del detalle, formulario de alta/edición y mes de un recurrente) guarda un pago con la FECHA DE HOY por lo que faltaba, con `manual: true` (`{fecha, monto, manual: true}`); al sacar el gasto de
+  "Pagado" se descarta ese pago (`desmarcarPagado`: solo los `manual`; los pagos parciales cargados a mano se conservan). Sigue dejando UN evento de pago / cuenta saldada (`registrarPago` se llama antes, con
+  el saldo de antes). (B) LOS YA MARCADOS ANTES (sin pago guardado; la app no sabe cuándo se pagaron): `filasDePagos` los muestra con su FECHA DE VENCIMIENTO, marcada "(vencimiento)" (`fechaEstimada: true`) y
+  con una nota al pie en el cuadro, así entran en el filtro por mes y en el total. Es una aproximación (si se pagó en otro mes figurará en el del vencimiento) y NO se escribe nada en la base. Un gasto
+  sin fecha de vencimiento (no debería existir) queda "Sin fecha" al final. El pago `manual` NO se muestra como "Pagado $… Saldo" en la tarjeta ni cuenta como pago parcial en la hoja "Pagos" del Excel
+  (`filasDelMes` conserva la marca `manual` también en los cierres nuevos; los cierres viejos no la traen: sus filas salen igual que antes). El detalle del gasto lo rotula "Marcado como pagado".
+  No hace falta republicar reglas (el contenido de `pagos` no se valida). FORMA DE PAGO: antes un pago parcial no guardaba cómo se hizo; ahora (a) el formulario de
   pago del gasto tiene "Cómo se pagó (opcional)" (`forma`: Efectivo, Transferencia, Cheque, Otro; lo mismo que "Cargar pago" de Deuda Copani), y (b) los pagos del planificador de Disponibilidad y
   Pagos guardan `fuente` (el lugar del que salió la plata: Mercado Pago, Mercado Pago Futuro, Galicia, Efectivo; también al pagar un gasto unificado de remitos). Orden de preferencia al mostrar
   (`formaDelPago`): lo elegido (`forma`) > el lugar del planificador (`fuente`) > la forma de pago PREVISTA del gasto, aclarada como "(prevista)" (para los pagos anteriores a esta versión, que no

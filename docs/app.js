@@ -12,7 +12,7 @@ import {
   esRemito, remitosDe, crearRemito, editarRemito, validarRemito, validarPagoDeuda, repartirPago, validarDeuda, etiquetaComoSePago,
   formatoPesosCentavos, sumarDias, DIAS_VENCIMIENTO_REMITO, numeroConComa, agruparRemitos,
   normalizarWhatsApp, mensajeReporteCopani, enlaceWhatsApp, validarContacto,
-  COMO_SE_PAGO, ETIQUETAS_COMO_SE_PAGO, etiquetaFuente, filasDePagos,
+  COMO_SE_PAGO, ETIQUETAS_COMO_SE_PAGO, etiquetaFuente, filasDePagos, marcarComoPagado, desmarcarPagado,
 } from "./logica.js";
 import { htmlPagosRealizados } from "./vista-pagos.js";
 import {
@@ -460,7 +460,8 @@ function tarjeta(g, hoy, arrastradoDe) {
     g.agrupado && `${g.remitoIds.length} ${g.remitoIds.length === 1 ? "remito" : "remitos"}`,
   ].filter(Boolean);
   const forma = etiquetas.length ? `<div class="forma">${etiquetas.map(esc).join(" · ")}</div>` : "";
-  const parcial = (g.pagos ?? []).length
+  // (El pago anotado al marcar "Pagado" no es un pago parcial: la tarjeta no lo repite.)
+  const parcial = (g.pagos ?? []).some((p) => !p.manual)
     ? `<div class="parcial">Pagado ${formatoPesos(pagadoDe(g))} · Saldo ${formatoPesos(saldoDe(g))}</div>`
     : "";
   const arrastre = arrastradoDe
@@ -569,7 +570,7 @@ function pintarDetalle() {
     <h3>Pagos parciales</h3>
     ${pagos.length
       ? `<ul class="pagos">${pagos.map((p, i) => `
-          <li><span>${formatoFecha(p.fecha)}${[etiquetaComoSePago(p.forma) || (p.fuente ? etiquetaFuente(p.fuente) : ""), p.nota].filter(Boolean).length ? `<small class="aparte">${[etiquetaComoSePago(p.forma) || (p.fuente ? etiquetaFuente(p.fuente) : ""), p.nota].filter(Boolean).map(esc).join(" · ")}</small>` : ""}</span><strong>${formatoPesos(p.monto)}</strong>
+          <li><span>${formatoFecha(p.fecha)}${[etiquetaComoSePago(p.forma) || (p.fuente ? etiquetaFuente(p.fuente) : ""), p.nota || (p.manual ? "Marcado como pagado" : "")].filter(Boolean).length ? `<small class="aparte">${[etiquetaComoSePago(p.forma) || (p.fuente ? etiquetaFuente(p.fuente) : ""), p.nota || (p.manual ? "Marcado como pagado" : "")].filter(Boolean).map(esc).join(" · ")}</small>` : ""}</span><strong>${formatoPesos(p.monto)}</strong>
           <button type="button" data-quitar="${i}" aria-label="Quitar el pago del ${formatoFecha(p.fecha)}">Quitar</button></li>`).join("")}</ul>`
       : `<p class="nota">Todavía no hay pagos registrados.</p>`}
     <form id="form-pago" class="pago-form" novalidate>
@@ -656,8 +657,13 @@ dlgDetalle.addEventListener("click", (ev) => {
 
   const estado = ev.target.closest("[data-estado]")?.dataset.estado;
   if (estado) {
-    // Pasar a "Pagado" es pagar lo que faltaba: queda registrado (notificación de pago / cuenta saldada).
-    if (estado === "pagado" && g.estado !== "pagado") registrarPago(g, montoAlMarcarPagado(g), 0);
+    // Pasar a "Pagado" es pagar lo que faltaba: queda registrado (notificación de pago / cuenta saldada) y se anota
+    // el pago con la fecha de hoy (así figura en el "Detalle de pagos"). Al sacarlo de "Pagado" se descarta ese pago.
+    if (estado === "pagado" && g.estado !== "pagado") {
+      registrarPago(g, montoAlMarcarPagado(g), 0);
+      return guardar(marcarComoPagado(g, hoyISO()));
+    }
+    if (g.estado === "pagado" && estado !== "pagado") return guardar(desmarcarPagado(g, estado));
     return guardar({ ...g, estado });
   }
 
@@ -752,11 +758,17 @@ formGasto.addEventListener("submit", (ev) => {
   }
   if (editando?.recurrente) return guardarEdicionRecurrente(nuevo);
 
-  const gasto = editando ? { ...editando, ...nuevo } : { ...nuevo, pagos: [] };
+  let gasto = editando ? { ...editando, ...nuevo } : { ...nuevo, pagos: [] };
   if (!gasto.formaPago) delete gasto.formaPago; // "Sin definir": el campo no se guarda
   if (!gasto.rubro) delete gasto.rubro; // "Sin rubro": el campo no se guarda
-  // Un gasto nuevo cargado como "Pagado", o uno que pasa a "Pagado" al editarlo, es un pago: queda registrado.
-  if (gasto.estado === "pagado" && editando?.estado !== "pagado") registrarPago(gasto, montoAlMarcarPagado(gasto), 0);
+  // Un gasto nuevo cargado como "Pagado", o uno que pasa a "Pagado" al editarlo, es un pago: queda registrado y anotado con la
+  // fecha de hoy. Si se lo saca de "Pagado", se descarta ese pago.
+  if (gasto.estado === "pagado" && editando?.estado !== "pagado") {
+    registrarPago(gasto, montoAlMarcarPagado(gasto), 0);
+    gasto = marcarComoPagado(gasto, hoyISO());
+  } else if (editando?.estado === "pagado" && gasto.estado !== "pagado") {
+    gasto = desmarcarPagado(gasto, gasto.estado);
+  }
   // Se muestra el mes del gasto guardado para que se vea enseguida (antes de guardar: la lista se redibuja al guardar).
   if (mesSel !== "todos") mesSel = mesDe(gasto.fechaPago);
   if (formGasto.recurrente.checked) {
@@ -784,10 +796,15 @@ function guardarEdicionRecurrente(nuevo) {
     return;
   }
   if (mesSel !== "todos") mesSel = g.mes;
+  let nueva = aplicarEdicion(serie, g.mes, nuevo);
   if (nuevo.estado === "pagado" && g.estado !== "pagado") {
     registrarPago({ ...g, ...nuevo }, montoAlMarcarPagado({ monto: nuevo.monto, pagos: g.pagos }), 0);
+    // el pago de hoy queda anotado en ese mes (como al marcar "Pagado" con el botón)
+    nueva = conOcurrencia(nueva, g.mes, { estado: "pagado", pagos: marcarComoPagado({ monto: nuevo.monto, pagos: g.pagos }, hoyISO()).pagos });
+  } else if (g.estado === "pagado" && nuevo.estado !== "pagado") {
+    nueva = conOcurrencia(nueva, g.mes, { estado: nuevo.estado, pagos: desmarcarPagado({ pagos: g.pagos }, nuevo.estado).pagos });
   }
-  datos.guardarSerie(aplicarEdicion(serie, g.mes, nuevo)).catch(falloAlGuardar);
+  datos.guardarSerie(nueva).catch(falloAlGuardar);
   dlgForm.close();
 }
 

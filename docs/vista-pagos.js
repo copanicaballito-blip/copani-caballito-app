@@ -45,7 +45,7 @@ export function htmlPagosRealizados({ filas, mes = "todos", ambito = "gastos" })
         const unico = f.destinos.length === 1 && f.aDeuda === 0; // un solo destino y nada para la deuda: alcanza con una línea
         return `
         <li>
-          <div class="fila"><span class="pago-fecha">${f.fecha ? formatoFecha(f.fecha) : "Sin fecha"}</span><strong class="monto">${$(f.monto)}</strong></div>
+          <div class="fila"><span class="pago-fecha">${f.fecha ? formatoFecha(f.fecha) : "Sin fecha"}${f.fechaEstimada ? ` <small class="aprox">(vencimiento)</small>` : ""}</span><strong class="monto">${$(f.monto)}</strong></div>
           <dl class="pago-datos">
             <div><dt>Forma de pago</dt><dd>${esc(f.forma || "—")}</dd></div>
             ${unico ? `<div><dt>Destino</dt><dd>${esc(f.destinos[0].etiqueta)}</dd></div>` : ""}
@@ -57,7 +57,8 @@ export function htmlPagosRealizados({ filas, mes = "todos", ambito = "gastos" })
           ${f.nota ? `<small>${esc(f.nota)}</small>` : ""}
         </li>`;
       }).join("")}</ul>
-      ${visibles.some((f) => f.juntados) ? `<p class="nota">Los pagos de remitos cargados antes de la versión 1.6.1 con la misma fecha, forma de pago y nota se muestran juntos como un solo pago.</p>` : ""}`
+      ${visibles.some((f) => f.juntados) ? `<p class="nota">Los pagos de remitos cargados antes de la versión 1.6.1 con la misma fecha, forma de pago y nota se muestran juntos como un solo pago.</p>` : ""}
+      ${visibles.some((f) => f.fechaEstimada) ? `<p class="nota">Los gastos marcados como “Pagado” antes de la versión 1.8.1 no guardaron cuándo se pagaron: figuran con su fecha de vencimiento (“vencimiento”) y se cuentan en ese mes. Los que se marcan ahora guardan el día en que se pagaron.</p>` : ""}`
       : `<p class="vacio">${cartel}</p>`}
     <div class="acciones"><button type="button" data-accion="cerrar-historial">Cerrar</button></div>`;
 }

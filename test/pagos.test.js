@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   agregarPago, crearRemito, formaDelPago, filasDePagos, mesesDePagos, pagosDelMes, totalesDePagos, remitosDe, repartirPago,
-  pagosDelPlan, gastosAPagar, validarPago, agruparRemitos,
+  pagosDelPlan, gastosAPagar, validarPago, agruparRemitos, marcarComoPagado, desmarcarPagado, quitarPago, pagadoDe, saldoDe,
 } from "../docs/logica.js";
 import { htmlPagosRealizados } from "../docs/vista-pagos.js";
 
@@ -127,24 +127,81 @@ test("pagos de remitos viejos (sin pagoId): se juntan los de la misma fecha, for
   assert.deepEqual(mismo[0].destinos, [{ etiqueta: "Remito 3 · Copani", monto: 150 }]);
 });
 
-test("filasDePagos: lo marcado 'Pagado' a mano figura sin fecha al final; los gastos unificados no se cuentan dos veces", () => {
+test("filasDePagos: lo marcado 'Pagado' a mano (antes de la 1.8.1) figura con su fecha de vencimiento como aproximación; los unificados no se cuentan dos veces", () => {
   orden = 0;
-  const aMano = gasto("a", "Internet", 800, { estado: "pagado", pagos: [{ fecha: "2026-11-02", monto: 300 }] });
-  const rMano = { ...remito("r", "5", "2026-11-14", 100, [{ fecha: "2026-11-15", monto: 40 }]), estado: "pagado" };
+  const aMano = gasto("a", "Internet", 800, { estado: "pagado", pagos: [{ fecha: "2026-11-02", monto: 300 }] }); // vence 2026-11-10
+  const rMano = { ...remito("r", "5", "2026-11-14", 100, [{ fecha: "2026-11-15", monto: 40 }]), estado: "pagado" }; // vence 2026-11-21
   const f = filasDePagos([aMano, rMano]);
-  assert.deepEqual(f.map((x) => [x.fecha, x.monto, x.destinos[0].etiqueta, x.manual]), [
-    ["2026-11-15", 40, "Remito 5 · Copani", false],
-    ["2026-11-02", 300, "Internet", false],
-    ["", 500, "Internet", true],
-    ["", 60, "Remito 5 · Copani", true],
-  ]);
+  assert.deepEqual(f.map((x) => [x.fecha, x.monto, x.destinos[0].etiqueta, x.manual, x.fechaEstimada]), [
+    ["2026-11-21", 60, "Remito 5 · Copani", true, true],
+    ["2026-11-15", 40, "Remito 5 · Copani", false, false],
+    ["2026-11-10", 500, "Internet", true, true],
+    ["2026-11-02", 300, "Internet", false, false],
+  ], "ordenados por fecha; los marcados a mano usan el vencimiento");
   assert.equal(f.filter((x) => x.manual).length, 2);
-  assert.ok(f.slice(-2).every((x) => !x.fecha), "los sin fecha, al final");
   assert.equal(f.find((x) => x.destinos[0].etiqueta === "Internet" && x.manual).nota, "Marcado como pagado");
   assert.equal(totalesDePagos(f).total, 900);
+  assert.deepEqual(mesesDePagos(f), ["2026-11"], "y entran en el mes (antes quedaban afuera del filtro por mes)");
+  assert.equal(totalesDePagos(pagosDelMes(f, "2026-11")).total, 900);
   // un gasto unificado ("Remitos Copani - fecha") es solo una vista: no genera filas propias
   assert.deepEqual(filasDePagos(agruparRemitos([rMano])), []);
   assert.deepEqual(filasDePagos([]), []);
+  // sin fecha de vencimiento (no debería pasar) la fila queda sin fecha, al final
+  const sinFecha = filasDePagos([{ id: "x", descripcion: "Raro", monto: 10, estado: "pagado", pagos: [] }, gasto("b", "B", 5, { pagos: [{ fecha: "2026-11-30", monto: 5 }] })]);
+  assert.deepEqual(sinFecha.map((x) => [x.fecha, x.fechaEstimada]), [["2026-11-30", false], ["", false]]);
+  assert.equal(sinFecha[1].nota, "Marcado como pagado");
+});
+
+test("el caso del dueño: gastos marcados Pagado a mano en diciembre aparecen en el detalle de diciembre, con el total completo", () => {
+  const gs = [
+    gasto("l", "Luces Led (x5)", 25982, { fechaPago: "2026-12-08", estado: "pagado", formaPago: "manual_mp", rubro: "compra_insumos" }),
+    { ...gasto("i", "IVESS", 17127.27, { fechaPago: "2026-12-06", estado: "pagado", formaPago: "manual_mp" }), recurrente: true },
+    { ...gasto("g", "Agustina Gagliardi", 597952.67, { fechaPago: "2026-12-05", estado: "pagado" }), recurrente: true },
+    gasto("r", "Redes (Laura)", 250000, { fechaPago: "2026-12-02", estado: "pagado", pagos: [{ fecha: "2026-12-02", monto: 250000, forma: "transferencia" }] }),
+  ];
+  const f = filasDePagos(gs);
+  assert.equal(f.length, 4, "los cuatro figuran");
+  assert.deepEqual(mesesDePagos(f), ["2026-12"]);
+  const dic = pagosDelMes(f, "2026-12");
+  assert.equal(dic.length, 4, "con el filtro de diciembre también");
+  assert.equal(totalesDePagos(dic).total, 891061.94);
+  assert.deepEqual(dic.map((x) => x.destinos[0].etiqueta), ["Luces Led (x5)", "IVESS", "Agustina Gagliardi", "Redes (Laura)"], "del más reciente al más antiguo");
+  assert.equal(dic[0].forma, "Manual - MP (prevista)");
+  const html = htmlPagosRealizados({ filas: f, mes: "2026-12" });
+  for (const texto of ["Luces Led (x5)", "IVESS", "Agustina Gagliardi", "4 pagos", "08/12/2026 <small class=\"aprox\">(vencimiento)</small>"]) assert.ok(html.includes(texto), `falta "${texto}"`);
+  assert.match(html, /antes de la versión 1\.8\.1 no guardaron cuándo se pagaron/);
+  assert.ok(!htmlPagosRealizados({ filas: filasDePagos([gs[3]]) }).includes("antes de la versión 1.8.1"), "sin fechas aproximadas no hay nota");
+});
+
+test("marcarComoPagado anota un pago de hoy por lo que faltaba; desmarcarPagado lo descarta y deja los pagos cargados a mano", () => {
+  const g = gasto("a", "Internet", 800, { pagos: [{ fecha: "2026-11-02", monto: 300 }] });
+  const m = marcarComoPagado(g, "2026-12-08");
+  assert.equal(m.estado, "pagado");
+  assert.deepEqual(m.pagos, [{ fecha: "2026-11-02", monto: 300 }, { fecha: "2026-12-08", monto: 500, manual: true }]);
+  assert.equal(pagadoDe(m), 800);
+  assert.equal(saldoDe(m), 0);
+  assert.equal(g.pagos.length, 1, "no modifica el original");
+  const f = filasDePagos([m]);
+  assert.deepEqual(f.map((x) => [x.fecha, x.monto, x.manual, x.fechaEstimada, x.nota]), [
+    ["2026-12-08", 500, true, false, "Marcado como pagado"],
+    ["2026-11-02", 300, false, false, ""],
+  ], "con fecha REAL y sin que haga falta una fila extra por lo que faltaba");
+  const d = desmarcarPagado(m, "a_pagar");
+  assert.equal(d.estado, "a_pagar");
+  assert.deepEqual(d.pagos, [{ fecha: "2026-11-02", monto: 300 }], "el pago anotado al marcar se va; el cargado a mano queda");
+  assert.equal(saldoDe(d), 500);
+  // nada que anotar si ya no faltaba nada (monto 0 o todo pagado en parciales)
+  assert.deepEqual(marcarComoPagado(gasto("c", "Cero", 0), "2026-12-08").pagos, []);
+  assert.equal(marcarComoPagado(gasto("c", "Cero", 0), "2026-12-08").estado, "pagado");
+  const completo = gasto("d", "D", 100, { pagos: [{ fecha: "2026-11-01", monto: 100 }] });
+  assert.equal(marcarComoPagado(completo, "2026-12-08").pagos.length, 1);
+  // quitar el pago anotado desde el detalle del gasto lo devuelve a "A pagar" (como con cualquier pago que lo completaba)
+  const solo = marcarComoPagado(gasto("e", "E", 50), "2026-12-08");
+  const quitado = quitarPago(solo, 0);
+  assert.equal(quitado.estado, "a_pagar");
+  assert.deepEqual(quitado.pagos, []);
+  // un mes de gasto recurrente se guarda igual (estado y pagos)
+  assert.deepEqual(desmarcarPagado({ pagos: marcarComoPagado({ monto: 10, pagos: [] }, "2026-12-08").pagos }, "estimado"), { estado: "estimado", pagos: [] });
 });
 
 test("meses con pagos y pagos de un mes", () => {

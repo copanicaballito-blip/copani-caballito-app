@@ -138,6 +138,23 @@ export function quitarPago(gasto, indice) {
   return nuevo;
 }
 
+/**
+ * Pasar un gasto a "Pagado" con el botón (o al cargarlo/editarlo): queda anotado UN pago con la fecha de hoy por lo que faltaba
+ * (`manual: true`, para distinguirlo de los pagos que se cargan a mano). Así el "Detalle de pagos" sabe cuándo se pagó.
+ * Si ya no faltaba nada (monto 0 o todo pagado en parciales) solo cambia el estado.
+ */
+export function marcarComoPagado(gasto, hoy) {
+  const faltaba = montoAlMarcarPagado(gasto);
+  const nuevo = { ...gasto, estado: "pagado" };
+  if (faltaba > 0) nuevo.pagos = [...(gasto.pagos ?? []), { fecha: hoy, monto: faltaba, manual: true }];
+  return nuevo;
+}
+
+/** Saca un gasto de "Pagado" (a `estado`): se descarta el pago anotado al marcarlo; los pagos cargados a mano se conservan. */
+export function desmarcarPagado(gasto, estado) {
+  return { ...gasto, estado, pagos: (gasto.pagos ?? []).filter((p) => !p.manual) };
+}
+
 // ---- Estado, vencimiento, totales ----------------------------------------------------------
 
 /** Estado que se muestra: "pagado", "vencido" (no pagado y con fecha anterior a hoy), "a_pagar" o "estimado". */
@@ -459,7 +476,8 @@ export function filasDelMes(gastos, mes, hoy) {
       monto: g.monto,
       pagado: pagadoDe(g),
       saldo: saldoDe(g),
-      pagos: (g.pagos ?? []).map((p) => ({ fecha: p.fecha, monto: p.monto })),
+      // `manual` (el pago que se anota al marcar "Pagado") se conserva para que el Excel no lo cuente como pago parcial.
+      pagos: (g.pagos ?? []).map((p) => (p.manual ? { fecha: p.fecha, monto: p.monto, manual: true } : { fecha: p.fecha, monto: p.monto })),
     };
     if (g.rubro) fila.rubro = g.rubro;
     if (g.formaPago) fila.formaPago = g.formaPago;
@@ -1244,9 +1262,14 @@ export function formaDelPago(pago, gasto) {
   return "";
 }
 
+const NOTA_MARCADO = "Marcado como pagado";
+
 /**
- * Los PAGOS de una lista de gastos (uno por pago real, no uno por remito), el más reciente primero; los que no tienen fecha (un gasto
- * marcado "Pagado" a mano) van al final. Cada fila: { fecha, monto, forma, nota, destinos, aDeuda, manual, tipo, juntados }.
+ * Los PAGOS de una lista de gastos (uno por pago real, no uno por remito), el más reciente primero. Cada fila: { fecha, monto, forma, nota,
+ * destinos, aDeuda, manual, fechaEstimada, tipo, juntados }.
+ *  - Un gasto marcado "Pagado" desde la versión 1.8.1 guarda un pago con la fecha del día (`manual: true`). Los marcados ANTES no guardaron
+ *    nada: figuran igual, por lo que faltaba, con la fecha de VENCIMIENTO del gasto como aproximación (`fechaEstimada: true`), así entran en el
+ *    mes y el total del detalle. Solo si el gasto no tuviera fecha de vencimiento la fila queda sin fecha (""), al final.
  *  - `destinos` son los gastos o remitos a los que se aplicó: [{ etiqueta, monto }]. Un pago a varios remitos (una transferencia que se
  *    repartió) es UNA fila con un destino por remito; `monto` es el total del pago.
  *  - `aDeuda` es lo que sobró de los remitos y bajó la deuda congelada (ya está incluido en `monto`; no figura en `destinos`).
@@ -1267,7 +1290,7 @@ export function filasDePagos(gastos, { soloRemitos = false } = {}) {
   for (const g of gastos) {
     if (esRemito(g)) {
       const d = detalleRemito(g);
-      if (d.manual > 0) filas.push({ fecha: "", monto: d.manual, forma: "", nota: "Marcado como pagado", destinos: [{ etiqueta: g.descripcion, monto: d.manual }], aDeuda: 0, manual: true, tipo: "remito", juntados: false });
+      if (d.manual > 0) filas.push({ fecha: g.fechaPago ?? "", monto: d.manual, forma: formaDelPago({}, g), nota: NOTA_MARCADO, destinos: [{ etiqueta: g.descripcion, monto: d.manual }], aDeuda: 0, manual: true, fechaEstimada: Boolean(g.fechaPago), tipo: "remito", juntados: false });
       for (const p of d.pagos) {
         const clave = p.pagoId ? `id:${p.pagoId}` : `h:${p.fecha}|${p.forma ?? ""}|${p.fuente ?? ""}|${p.nota ?? ""}`;
         let fila = porClave.get(clave);
@@ -1276,7 +1299,7 @@ export function filasDePagos(gastos, { soloRemitos = false } = {}) {
           fila.aDeuda = aCentavos(fila.aDeuda + p.excedente);
           if (!p.pagoId) fila.juntados = true;
         } else {
-          fila = { fecha: p.fecha, monto: aCentavos(p.monto), forma: formaDelPago(p, g), nota: p.nota ?? "", destinos: [], aDeuda: aCentavos(p.excedente), manual: false, tipo: "remito", juntados: false };
+          fila = { fecha: p.fecha, monto: aCentavos(p.monto), forma: formaDelPago(p, g), nota: p.nota ?? "", destinos: [], aDeuda: aCentavos(p.excedente), manual: false, fechaEstimada: false, tipo: "remito", juntados: false };
           porClave.set(clave, fila);
           filas.push(fila);
         }
@@ -1284,10 +1307,10 @@ export function filasDePagos(gastos, { soloRemitos = false } = {}) {
       }
     } else if (!soloRemitos && !g.agrupado) {
       for (const p of g.pagos ?? []) {
-        filas.push({ fecha: p.fecha, monto: p.monto, forma: formaDelPago(p, g), nota: p.nota ?? "", destinos: [{ etiqueta: g.descripcion, monto: p.monto }], aDeuda: 0, manual: false, tipo: "gasto", juntados: false });
+        filas.push({ fecha: p.fecha, monto: p.monto, forma: formaDelPago(p, g), nota: p.nota ?? (p.manual ? NOTA_MARCADO : ""), destinos: [{ etiqueta: g.descripcion, monto: p.monto }], aDeuda: 0, manual: Boolean(p.manual), fechaEstimada: false, tipo: "gasto", juntados: false });
       }
       const faltaba = aCentavos(g.monto - totalPagos(g));
-      if (estaPagado(g) && faltaba > 0) filas.push({ fecha: "", monto: faltaba, forma: "", nota: "Marcado como pagado", destinos: [{ etiqueta: g.descripcion, monto: faltaba }], aDeuda: 0, manual: true, tipo: "gasto", juntados: false });
+      if (estaPagado(g) && faltaba > 0) filas.push({ fecha: g.fechaPago ?? "", monto: faltaba, forma: formaDelPago({}, g), nota: NOTA_MARCADO, destinos: [{ etiqueta: g.descripcion, monto: faltaba }], aDeuda: 0, manual: true, fechaEstimada: Boolean(g.fechaPago), tipo: "gasto", juntados: false });
     }
   }
   return filas
