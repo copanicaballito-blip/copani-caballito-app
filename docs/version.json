@@ -1,7 +1,7 @@
 {
-  "version": "9dbdc43db56f",
-  "numero": "1.8.1",
-  "fecha": "2026-12-08",
+  "version": "9c885ef5a297",
+  "numero": "1.8.2",
+  "fecha": "2026-12-14",
   "archivos": [
     "actualizacion.js",
     "app.js",

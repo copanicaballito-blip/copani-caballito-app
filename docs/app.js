@@ -2,7 +2,7 @@ import { crearDatos } from "./datos.js";
 import {
   ESTADOS, ETIQUETAS, FORMAS_PAGO, ETIQUETAS_FORMA, etiquetaForma,
   rubrosOrdenados, ETIQUETAS_RUBRO, etiquetaRubro, SIN_RUBRO, coincideBusqueda, coincideRubro,
-  hoyISO, estadoEfectivo, ordenar, saldoDe, pagadoDe,
+  hoyISO, estadoEfectivo, ordenar, saldoDe, pagadoDe, importeDeTarjeta,
   mesDe, nombreMes, mesesDisponibles, gastosDelMes, totalesDelMes, diasDelMes,
   expandirRecurrentes, crearSerie, aplicarEdicion, conOcurrencia, dejarDeRepetir, filasDelMes,
   agregarPago, quitarPago, textoVencimiento, formatoPesos, formatoFecha,
@@ -460,17 +460,21 @@ function tarjeta(g, hoy, arrastradoDe) {
     g.agrupado && `${g.remitoIds.length} ${g.remitoIds.length === 1 ? "remito" : "remitos"}`,
   ].filter(Boolean);
   const forma = etiquetas.length ? `<div class="forma">${etiquetas.map(esc).join(" · ")}</div>` : "";
+  // El número grande es lo que FALTA pagar (con un pago parcial, el saldo); debajo se aclara el total y lo ya pagado.
   // (El pago anotado al marcar "Pagado" no es un pago parcial: la tarjeta no lo repite.)
-  const parcial = (g.pagos ?? []).some((p) => !p.manual)
-    ? `<div class="parcial">Pagado ${formatoPesos(pagadoDe(g))} · Saldo ${formatoPesos(saldoDe(g))}</div>`
-    : "";
+  const { importe, esSaldo } = importeDeTarjeta(g);
+  const parcial = esSaldo
+    ? `<div class="parcial">Saldo por pagar · Total <span class="nw">${formatoPesos(g.monto)}</span> · Pagado <span class="nw">${formatoPesos(pagadoDe(g))}</span></div>`
+    : (g.pagos ?? []).some((p) => !p.manual)
+      ? `<div class="parcial">Pagado ${formatoPesos(pagadoDe(g))} · Saldo ${formatoPesos(saldoDe(g))}</div>`
+      : "";
   const arrastre = arrastradoDe
     ? `<div class="arrastrado">↪ Impago de ${esc(nombreMes(arrastradoDe).toLowerCase())}, pasa a este mes</div>`
     : "";
   return `
     <li>
       <button type="button" class="gasto estado-${ef}${venceHoy(g, hoy) ? " vence-hoy" : ""}" data-id="${esc(g.id)}">
-        <div class="fila"><span class="desc">${esc(g.descripcion)}</span><span class="monto">${formatoPesos(g.monto)}</span></div>
+        <div class="fila"><span class="desc">${esc(g.descripcion)}</span><span class="monto">${formatoPesos(importe)}</span></div>
         <div class="fila">
           <span class="fecha">${formatoFecha(g.fechaPago)}${rel ? ` · ${rel}` : ""}</span>
           <span class="badge estado-${ef}">${ETIQUETAS[ef]}</span>

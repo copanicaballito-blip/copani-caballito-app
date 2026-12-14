@@ -40,6 +40,8 @@ mismos datos. El estado (Estimado / A pagar / Pagado) y los pagos parciales son 
 Las tarjetas de los gastos que **vencen hoy** y todavía no están pagos se ven en **celeste claro** (con "Vence hoy" en
 negrita). Los vencidos y los que vencen otro día quedan en blanco.
 
+En cada tarjeta el **número grande y en negrita es lo que falta pagar**: si se hizo un pago parcial, es el saldo (y debajo se lee "Saldo por pagar · Total … · Pagado …"). Los gastos pagados siguen mostrando su monto.
+
 ## Filtro por mes
 
 Arriba de la lista se elige el mes (o **Todos los meses**). Se muestra lo que **vence ese mes**. Los gastos

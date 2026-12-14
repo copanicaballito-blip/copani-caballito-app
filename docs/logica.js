@@ -116,6 +116,17 @@ export function saldoDe(gasto) {
 }
 
 /**
+ * El importe GRANDE de la tarjeta de un gasto: lo que falta pagar. Con pagos parciales es el saldo (monto - pagado); sin pagos es el
+ * monto completo (que es el saldo); un gasto "Pagado" no tiene nada por pagar, así que sigue mostrando su monto (lo que se pagó).
+ * `esSaldo` avisa que hubo pagos parciales y el número grande ya no es el monto total (la tarjeta lo aclara debajo).
+ */
+export function importeDeTarjeta(gasto) {
+  if (estaPagado(gasto)) return { importe: gasto.monto, esSaldo: false };
+  const esSaldo = totalPagos(gasto) > 0;
+  return { importe: esSaldo ? saldoDe(gasto) : gasto.monto, esSaldo };
+}
+
+/**
  * Registra un pago parcial (con "cómo se pagó" y nota si vienen: los usan los remitos). Si con eso se completa el monto,
  * el gasto pasa a "Pagado".
  */
@@ -437,18 +448,22 @@ function normalizar(texto) {
 
 /**
  * ¿El gasto coincide con lo que se escribió en la lupa? Todas las palabras tienen que aparecer
- * (en cualquier orden) en la descripción, el rubro, la forma de pago o el monto. Sin importar
+ * (en cualquier orden) en la descripción, el rubro, la forma de pago o el monto (el total y, si hubo pagos parciales, el saldo
+ * que muestra la tarjeta). Sin importar
  * mayúsculas ni tildes. Un texto vacío coincide con todo.
  */
 export function coincideBusqueda(gasto, texto) {
   const palabras = normalizar(texto).split(/\s+/).filter(Boolean);
   if (palabras.length === 0) return true;
+  const { importe } = importeDeTarjeta(gasto);
   const pajar = normalizar([
     gasto.descripcion,
     etiquetaRubro(gasto.rubro),
     etiquetaForma(gasto.formaPago),
     String(gasto.monto),
     formatoPesos(gasto.monto),
+    String(importe), // lo que muestra la tarjeta (con un pago parcial, el saldo): también se encuentra por ese número
+    formatoPesos(importe),
     (gasto.remitoNros ?? []).join(" "),
   ].join(" "));
   return palabras.every((p) => pajar.includes(p));

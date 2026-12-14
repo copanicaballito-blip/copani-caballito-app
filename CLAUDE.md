@@ -21,6 +21,7 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   Impuesto, Socios, Préstamos, Empleados.
 - Lupa en la barra: busca por descripción, rubro, forma de pago o monto, y filtra por rubro.
 - Las tarjetas de los gastos que vencen HOY (y siguen sin pagar) se resaltan con un celeste claro; el resto queda en blanco.
+- El importe de cada tarjeta (grande y en negrita) es lo que FALTA pagar: con pagos parciales es el saldo, y debajo se lee "Saldo por pagar · Total $ X · Pagado $ Y".
 - Aviso de actualización: si hay una versión nueva publicada, quien tiene la app instalada ve un aviso al abrirla (o al volver a ella)
   con el botón "Actualizar ahora" (y "Más tarde").
 - Portada al abrir: el logo sobre el rojo de Copani y, al pie, el número de versión en letras blancas.
@@ -242,6 +243,13 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   en meses futuros solo se ve lo que vence ese mes. En "Pagado" del resumen no se cuenta lo arrastrado
   (esos pagos parciales fueron de otro mes). La lista de meses va del más antiguo con gastos hasta el mes
   siguiente al actual (o el último con gastos); al guardar un gasto la vista salta a su mes.
+- Importe de la tarjeta (versión 1.8.2; `importeDeTarjeta` en `logica.js`, con test; `tarjeta()` en `app.js`; `.gasto .monto` en `estilos.css`). PEDIDO (14/12/2026): "que las tarjetas de gastos
+  me muestren grande y en negrita el saldo; si se hizo un pago parcial el número grande sea lo que me falta pagar". El número grande (1,4 rem, peso 800) es el SALDO: sin pagos es el monto completo
+  (que es el saldo); con un pago parcial, monto - pagado (con centavos si hay), y entonces debajo aparece "Saldo por pagar · Total $ X · Pagado $ Y" (los montos no se parten entre renglones). DECISIÓN MÍA
+  (confirmar): un gasto "Pagado" no tiene nada por pagar, así que sigue mostrando su MONTO (si mostrara el saldo, $ 0, las tarjetas verdes no dirían cuánto fue); conserva su línea "Pagado $ X · Saldo $ 0" si
+  se completó con pagos parciales, y el pago anotado al marcar "Pagado" (`manual`) no agrega línea. Alcanza a todo lo que se dibuja con `tarjeta()`: gastos comunes, meses de recurrentes y "Remitos Copani - fecha".
+  NO cambió: el resumen de arriba, el detalle del gasto (ya decía "Saldo a pagar"), el orden, el Excel ni la solapa Disponibilidad y Pagos. La lupa (`coincideBusqueda`) encuentra
+  el gasto por su monto total Y, si hubo pagos parciales, por el saldo que muestra la tarjeta.
 - Resaltado de hoy (`venceHoy` en `logica.js`, clase CSS `.vence-hoy`, con tests): solo `fechaPago === hoy` y no pagado; un gasto de hoy
   ya pagado NO se resalta (tampoco dice "Vence hoy"). Aplica por igual a gastos comunes y a meses de gastos recurrentes; los
   impagos arrastrados de meses anteriores no (su fecha no es hoy). El borde izquierdo conserva el color del estado y el texto

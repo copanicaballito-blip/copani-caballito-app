@@ -124,6 +124,9 @@ main { max-width: 640px; margin: 0 auto; padding: 16px; }
 .fila { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .desc { font-weight: 600; overflow-wrap: anywhere; }
 .monto { font-weight: 700; white-space: nowrap; }
+/* En la tarjeta de un gasto el importe es lo que falta pagar: grande y en negrita. */
+.gasto .monto { font-size: 1.4rem; font-weight: 800; line-height: 1.2; }
+.nw { white-space: nowrap; } /* un monto no se parte entre "$" y el número */
 .fecha, .parcial, .forma { font-size: .88rem; color: var(--suave); }
 .parcial { color: var(--texto); }
 .arrastrado { font-size: .85rem; font-weight: 700; color: var(--vencido); }

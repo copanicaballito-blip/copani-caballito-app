@@ -6,7 +6,7 @@ import {
   FORMAS_PAGO, etiquetaForma, mesDe, nombreMes, mesesDisponibles, gastosDelMes, totalesDelMes,
   RUBROS, etiquetaRubro, SIN_RUBRO, coincideBusqueda, coincideRubro, rubrosOrdenados,
   siguienteMes, diasDelMes, fechaDeMes, instanciaDe, expandirRecurrentes, crearSerie, aplicarEdicion,
-  conOcurrencia, dejarDeRepetir, venceHoy,
+  conOcurrencia, dejarDeRepetir, venceHoy, importeDeTarjeta,
 } from "../docs/logica.js";
 
 const HOY = "2026-12-10";
@@ -399,4 +399,33 @@ test("totalesDelMes: lo arrastrado suma su saldo, no lo que ya se pagó antes", 
   const dicPago = gasto({ monto: 8000, estado: "pagado", fechaPago: "2026-12-02" });
   const items = gastosDelMes([nov, dic, dicPago], "2026-12", HOY);
   assert.deepEqual(totalesDelMes(items, HOY), { pagado: 8000, saldo: 11000, saldoVencido: 6000, cantidadVencidos: 1 });
+});
+
+test("importeDeTarjeta: el número grande de la tarjeta es lo que falta pagar", () => {
+  // sin pagos: el monto completo (es el saldo) y no hay nada que aclarar
+  assert.deepEqual(importeDeTarjeta(gasto({ monto: 100000 })), { importe: 100000, esSaldo: false });
+  // con un pago parcial: el saldo
+  assert.deepEqual(importeDeTarjeta(gasto({ monto: 100000, pagos: [{ fecha: "2026-12-01", monto: 40000 }] })), { importe: 60000, esSaldo: true });
+  // con varios pagos parciales y centavos
+  assert.deepEqual(
+    importeDeTarjeta(gasto({ monto: 1000.5, pagos: [{ fecha: "2026-12-01", monto: 300.25 }, { fecha: "2026-12-02", monto: 100 }] })),
+    { importe: 600.25, esSaldo: true },
+  );
+  // pagado (completo por pagos o marcado a mano): no queda nada por pagar, se sigue viendo el monto
+  assert.deepEqual(importeDeTarjeta(gasto({ monto: 100000, estado: "pagado", pagos: [{ fecha: "2026-12-01", monto: 100000 }] })), { importe: 100000, esSaldo: false });
+  assert.deepEqual(importeDeTarjeta(gasto({ monto: 25982, estado: "pagado", pagos: [{ fecha: "2026-12-08", monto: 25982, manual: true }] })), { importe: 25982, esSaldo: false });
+  assert.deepEqual(importeDeTarjeta(gasto({ monto: 5000, estado: "pagado" })), { importe: 5000, esSaldo: false });
+  // un gasto estimado con un parcial también muestra el saldo
+  assert.deepEqual(importeDeTarjeta(gasto({ monto: 8000, estado: "estimado", pagos: [{ fecha: "2026-12-01", monto: 3000 }] })), { importe: 5000, esSaldo: true });
+});
+
+test("la lupa encuentra un gasto por el monto total y, con pagos parciales, también por el saldo que muestra la tarjeta", () => {
+  const g = gasto({ monto: 100000, pagos: [{ fecha: "2026-12-01", monto: 40000 }] });
+  assert.ok(coincideBusqueda(g, "100000"), "por el total");
+  assert.ok(coincideBusqueda(g, "100.000"));
+  assert.ok(coincideBusqueda(g, "60000"), "por el saldo");
+  assert.ok(coincideBusqueda(g, "60.000"));
+  assert.ok(!coincideBusqueda(g, "40000"), "lo pagado no es ni el total ni lo que se ve");
+  const sinPagos = gasto({ monto: 25000 });
+  assert.ok(coincideBusqueda(sinPagos, "25000") && !coincideBusqueda(sinPagos, "60000"));
 });
