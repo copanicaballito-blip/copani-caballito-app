@@ -236,7 +236,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
   background: var(--blanco); border-top: 1px solid var(--borde); padding-bottom: env(safe-area-inset-bottom);
 }
 .pestanas button {
-  flex: 1; min-height: 56px; border: 0; border-radius: 0; background: none; padding: 6px 8px; min-width: 0;
+  flex: 1; min-height: 56px; border: 0; border-radius: 0; background: none; padding: 6px 4px; min-width: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   font-size: .78rem; font-weight: 600; color: var(--suave); line-height: 1.15; text-align: center;
 }
@@ -428,3 +428,28 @@ button.whatsapp { background: #1f7a4a; border-color: #1f7a4a; color: #fff; font-
 .pagos-lista .aplicado li span { overflow-wrap: anywhere; }
 .pagos-lista .aplicado li b { white-space: nowrap; }
 .pagos-lista .aplicado li.verde { background: #e7f4e8; color: #1b5e20; }
+
+/* ---- Efectivo ------------------------------------------------------------------------------------ */
+.ef-saldo.favor { color: var(--pagado); }
+.ef-aviso { margin-top: 8px; color: var(--vencido) !important; font-weight: 600; }
+.efectivo .verde { color: var(--pagado); }
+.efectivo .rojo { color: var(--vencido); }
+.ef-lista { margin-bottom: 12px; }
+.ef-fila .fila { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.ef-fecha { font-weight: 700; }
+.ef-origen { font-weight: 600; color: var(--suave); margin-left: 6px; }
+.ef-fila .monto.ingreso { color: var(--pagado); }
+.ef-fila .monto.egreso { color: var(--vencido); }
+.ef-fila.apertura { background: #eef3ee; }
+.ef-fila.pago { border-left: 4px solid var(--vencido); }
+.ef-fila.ingreso:not(.apertura) { border-left: 4px solid var(--pagado); }
+.ef-concepto { margin: 0; overflow-wrap: anywhere; }
+.ef-pie .enlace { margin: 0; padding: 4px 8px; }
+.ef-detalle { overflow-wrap: anywhere; }
+#dlg-efectivo .nota { margin-bottom: 10px; }
+.disp-efectivo { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; margin: 0 0 12px; background: var(--fondo); border-radius: 12px; }
+.disp-efectivo > span:first-child { flex: 1; min-width: 0; }
+.disp-efectivo .valor { font-weight: 700; font-size: 1.05rem; white-space: nowrap; }
+.disp-efectivo .valor.rojo { color: var(--vencido); }
+.disp-efectivo small { display: block; color: var(--suave); font-weight: 400; font-size: .78rem; }
+.disp-efectivo button { white-space: nowrap; }

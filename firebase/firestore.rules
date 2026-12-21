@@ -91,6 +91,18 @@ service cloud.firestore {
         && d.get("por", "") is string && d.get("por", "").size() <= 120;
     }
 
+    // Efectivo (solapa "Efectivo"): un documento por movimiento cargado a mano. Los pagos en efectivo de los gastos NO se
+    // guardan acá (salen de los pagos de cada gasto). Se pueden corregir y borrar, así que cualquier persona autorizada puede.
+    function movimientoEfectivoValido(m) {
+      return m.keys().hasOnly(["fecha", "tipo", "monto", "concepto", "creadoEn", "por"])
+        && m.fecha is string && m.fecha.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+        && m.tipo in ["ingreso", "egreso"]
+        && m.monto is number && m.monto > 0 && m.monto <= 100000000000
+        && m.concepto is string && m.concepto.size() > 0 && m.concepto.size() <= 120
+        && m.get("creadoEn", "") is string && m.get("creadoEn", "").size() <= 40
+        && m.get("por", "") is string && m.get("por", "").size() <= 120;
+    }
+
     // Evento de pago (notificaciones): la app lo crea al registrar un pago; el programa de envío (GitHub Actions, con una
     // cuenta "robot" que también figura en `autorizado`) manda la notificación y lo marca como enviado.
     function eventoValido(e) {
@@ -151,6 +163,11 @@ service cloud.firestore {
       allow read: if permitido();
       allow create, update: if permitido() && id == "copani" && deudaValida(request.resource.data);
       allow delete: if false;
+    }
+
+    match /efectivo/{id} {
+      allow read, delete: if permitido();
+      allow create, update: if permitido() && movimientoEfectivoValido(request.resource.data);
     }
 
     // Una persona se registra a sí misma (su identificador) la primera vez que entra con un email autorizado.

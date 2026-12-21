@@ -9,6 +9,8 @@
 // documento por persona, con su identificador, para que cambiar el email de ingreso no le quite el acceso).
 // `deuda` (un solo documento, "copani": la deuda congelada con el proveedor principal, con su fecha; ver "Deuda Copani" en
 // logica.js; los remitos son gastos comunes con dos campos más, no tienen colección propia).
+// `efectivo` (un documento por movimiento de efectivo cargado a mano: ingreso o egreso; los pagos en efectivo NO se guardan acá,
+// salen de los pagos de los gastos; ver "Efectivo" en logica.js).
 // Para las notificaciones push: `suscripciones` (un documento por dispositivo que las recibe), `eventos` (cada pago
 // registrado, que el programa de envío convierte en una notificación) y `config/push` (las claves de envío, se crean una vez).
 import { firebaseConfig } from "./firebase-config.js";
@@ -20,6 +22,7 @@ const CLAVE_DEMO_REC = "copani-demo-recurrentes-v1";
 const CLAVE_DEMO_CIERRES = "copani-demo-cierres-v1";
 const CLAVE_DEMO_DISP = "copani-demo-disponibilidad-v1";
 const CLAVE_DEMO_DEUDA = "copani-demo-deuda-v1";
+const CLAVE_DEMO_EFECTIVO = "copani-demo-efectivo-v1";
 
 export async function crearDatos() {
   return firebaseConfig.apiKey ? crearNube() : crearDemo();
@@ -45,6 +48,7 @@ async function crearNube() {
   const coleccionCierres = fs.collection(db, "cierres");
   const refDisponibilidad = fs.doc(db, "disponibilidad", "actual");
   const refDeuda = fs.doc(db, "deuda", "copani");
+  const coleccionEfectivo = fs.collection(db, "efectivo");
   const coleccionEventos = fs.collection(db, "eventos");
   const lista = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const sinSesion = () => Object.assign(new Error("No hay una sesión iniciada"), { code: "auth/no-current-user" });
@@ -190,6 +194,21 @@ async function crearNube() {
     guardarDeuda({ monto, fecha }) {
       return fs.setDoc(refDeuda, limpio({ monto, fecha, cargadoEn: new Date().toISOString(), por: a.currentUser?.email ?? "" }));
     },
+
+    // Efectivo: los movimientos cargados a mano ({ fecha, tipo, monto, concepto, creadoEn, por })
+    escucharEfectivo(cb, cbError) {
+      return fs.onSnapshot(coleccionEfectivo, (snap) => cb(lista(snap)), cbError);
+    },
+    /** Guarda un movimiento (nuevo si no trae id, o el mismo reemplazado) y devuelve su id. */
+    async guardarMovimientoEfectivo(movimiento) {
+      const { id, ...datos } = movimiento;
+      const ref = id ? fs.doc(db, "efectivo", id) : fs.doc(coleccionEfectivo);
+      await fs.setDoc(ref, limpio(datos));
+      return ref.id;
+    },
+    borrarMovimientoEfectivo(id) {
+      return fs.deleteDoc(fs.doc(db, "efectivo", id));
+    },
   };
 }
 
@@ -234,18 +253,21 @@ function crearDemo() {
   const guardadoCierres = leer(CLAVE_DEMO_CIERRES);
   const guardadoDisp = leer(CLAVE_DEMO_DISP);
   const guardadoDeuda = leer(CLAVE_DEMO_DEUDA);
+  const guardadoEfectivo = leer(CLAVE_DEMO_EFECTIVO);
   let gastos = guardadoGastos ? JSON.parse(guardadoGastos) : ejemplos();
   // Los ejemplos recurrentes solo aparecen la primera vez (si ya había gastos guardados, no se agregan).
   let series = guardadoRec ? JSON.parse(guardadoRec) : guardadoGastos ? [] : ejemplosRecurrentes();
   let cierres = guardadoCierres ? JSON.parse(guardadoCierres) : [];
   let disponibilidad = guardadoDisp ? JSON.parse(guardadoDisp) : null;
   let deuda = guardadoDeuda ? JSON.parse(guardadoDeuda) : null;
+  let efectivo = guardadoEfectivo ? JSON.parse(guardadoEfectivo) : [];
 
   const oyentes = new Set();
   const oyentesRec = new Set();
   const oyentesCierres = new Set();
   const oyentesDisp = new Set();
   const oyentesDeuda = new Set();
+  const oyentesEfectivo = new Set();
   const copia = (x) => JSON.parse(JSON.stringify(x));
   const cambiaron = () => {
     try {
@@ -254,6 +276,7 @@ function crearDemo() {
       localStorage.setItem(CLAVE_DEMO_CIERRES, JSON.stringify(cierres));
       localStorage.setItem(CLAVE_DEMO_DISP, JSON.stringify(disponibilidad));
       localStorage.setItem(CLAVE_DEMO_DEUDA, JSON.stringify(deuda));
+      localStorage.setItem(CLAVE_DEMO_EFECTIVO, JSON.stringify(efectivo));
     } catch {
       // sin almacenamiento: los datos de la demo viven solo mientras la página está abierta
     }
@@ -262,6 +285,7 @@ function crearDemo() {
     oyentesCierres.forEach((cb) => cb(copia(cierres.map((c) => ({ id: c.mes, ...c })))));
     oyentesDisp.forEach((cb) => cb(copia(disponibilidad)));
     oyentesDeuda.forEach((cb) => cb(copia(deuda)));
+    oyentesEfectivo.forEach((cb) => cb(copia(efectivo)));
   };
   const nuevoId = (prefijo) => `${prefijo}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
@@ -366,6 +390,23 @@ function crearDemo() {
     },
     async guardarDeuda({ monto, fecha }) {
       deuda = { monto, fecha, cargadoEn: new Date().toISOString(), por: "demo" };
+      cambiaron();
+    },
+
+    escucharEfectivo(cb) {
+      oyentesEfectivo.add(cb);
+      cb(copia(efectivo));
+      return () => oyentesEfectivo.delete(cb);
+    },
+    async guardarMovimientoEfectivo(movimiento) {
+      const { id, ...datos } = movimiento;
+      const idFinal = id ?? nuevoId("efe");
+      efectivo = [...efectivo.filter((m) => m.id !== idFinal), { id: idFinal, ...copia(datos) }];
+      cambiaron();
+      return idFinal;
+    },
+    async borrarMovimientoEfectivo(id) {
+      efectivo = efectivo.filter((m) => m.id !== id);
       cambiaron();
     },
   };

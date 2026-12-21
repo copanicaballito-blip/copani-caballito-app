@@ -13,12 +13,14 @@ import {
   formatoPesosCentavos, sumarDias, DIAS_VENCIMIENTO_REMITO, numeroConComa, agruparRemitos,
   normalizarWhatsApp, mensajeReporteCopani, enlaceWhatsApp, validarContacto,
   COMO_SE_PAGO, ETIQUETAS_COMO_SE_PAGO, etiquetaFuente, filasDePagos, marcarComoPagado, desmarcarPagado,
+  resumenEfectivo, validarMovimientoEfectivo, crearMovimientoEfectivo, editarMovimientoEfectivo,
 } from "./logica.js";
 import { htmlPagosRealizados } from "./vista-pagos.js";
 import {
   htmlDeuda, htmlListaRemitos, htmlTotalesRemitos, htmlFormDeuda, htmlFormRemito, htmlFormPago, textoVistaMonto, htmlVistaPago, textoPlazoRemito,
 } from "./vista-deuda.js";
 import { htmlDisponibilidad, htmlConfirmarPagos, partesVivas, conPuntos } from "./vista-disponibilidad.js";
+import { htmlEfectivo, htmlFormMovimiento, textoMovimientoCargado } from "./vista-efectivo.js";
 import { htmlConfig, htmlEstadoVersion, htmlNotificaciones, textoVistaWhapp } from "./vista-config.js";
 import { crearNotificaciones } from "./notificaciones.js";
 import { crearReporteXlsx, nombreArchivoReporte, fechaCorta } from "./reporte.js";
@@ -39,6 +41,7 @@ const dlgConfig = $("#dlg-config");
 const dlgPagos = $("#dlg-pagos");
 const dlgDeuda = $("#dlg-deuda");
 const dlgHistorial = $("#dlg-historial");
+const dlgEfectivo = $("#dlg-efectivo");
 const formGasto = $("#form-gasto");
 
 let datos = null;
@@ -65,11 +68,16 @@ let editando = null; // gasto que se está editando; null = gasto nuevo
 let buscando = false; // ¿está abierta la lupa?
 let busqueda = ""; // texto escrito en la lupa
 let rubroSel = ""; // filtro por rubro: "" = todos, SIN_RUBRO = sin rubro, o la clave de un rubro
-let pestana = "gastos"; // solapa abierta: "gastos", "disponibilidad" o "deuda"
+let pestana = "gastos"; // solapa abierta: "gastos", "disponibilidad", "deuda" o "efectivo"
 let disp = null; // lo disponible en cada lugar (documento compartido); null = todavía no se cargó nada
 let errorDisp = null; // no es grave: si falla, lo demás sigue andando
 let deuda = null; // la deuda congelada con Copani ({ monto, fecha, ... }); null = todavía no se cargó
 let errorDeuda = null; // no es grave: si falla (reglas sin actualizar), los remitos igual se ven como gastos
+let movimientosEfectivo = []; // movimientos de efectivo cargados a mano (colección "efectivo"); los pagos en efectivo salen de los gastos
+let errorEfectivo = null; // no es grave: si falla (reglas sin actualizar), el saldo igual se calcula con el saldo inicial y los pagos
+let listoEfectivo = false; // ¿ya llegó la primera lectura de los movimientos?
+let mesEfectivo = mesDe(hoyISO()); // mes que se mira en la solapa Efectivo ("aaaa-mm" o "todos")
+let efectivo = resumenEfectivo([], []); // el Efectivo calculado (se rehace en cada render): saldo, movimientos y totales
 let busquedaRemitos = ""; // texto del buscador de remitos
 let filtroRemitos = "pendientes"; // botón de filtro de Deuda Copani: "pendientes" (A pagar + Vencidos, al abrir), "a_pagar", "vencido", "pagado" o "todos"
 const remitosAbiertos = new Set(); // remitos con el detalle de pagos desplegado
@@ -120,6 +128,10 @@ async function iniciar() {
     errorDisp = null;
     deuda = null;
     errorDeuda = null;
+    movimientosEfectivo = [];
+    errorEfectivo = null;
+    listoEfectivo = false;
+    mesEfectivo = mesDe(hoyISO());
     busquedaRemitos = "";
     filtroRemitos = "pendientes";
     remitosAbiertos.clear();
@@ -201,6 +213,19 @@ async function iniciar() {
           render();
         },
       );
+      const dejarDeEscucharEfectivo = datos.escucharEfectivo(
+        (lista) => {
+          movimientosEfectivo = lista;
+          listoEfectivo = true;
+          errorEfectivo = null;
+          render();
+        },
+        (e) => {
+          console.error(e);
+          errorEfectivo = e;
+          render();
+        },
+      );
       // Se registra a la persona por su identificador, para que cambiar el email de ingreso no le quite el acceso.
       datos.inscribirUsuario()
         .then((ok) => { puedeCambiarEmail = Boolean(ok); })
@@ -213,6 +238,7 @@ async function iniciar() {
         dejarDeEscucharCierres();
         dejarDeEscucharDisp();
         dejarDeEscucharDeuda();
+        dejarDeEscucharEfectivo();
       };
     }
     render();
@@ -224,8 +250,19 @@ async function iniciar() {
 /** Junta los gastos de una sola vez con los meses que generan los gastos recurrentes. */
 function mezclar() {
   // Los remitos de una misma fecha se ven como UN gasto ("Remitos Copani - fecha"); en Deuda Copani se trabaja con los sueltos (`unicos`).
-  gastos = [...agruparRemitos(unicos), ...expandirRecurrentes(series, hoyISO())];
+  const recurrentes = expandirRecurrentes(series, hoyISO());
+  gastos = [...agruparRemitos(unicos), ...recurrentes];
+  // El Efectivo se calcula con los gastos SIN unificar (así se ve el remito exacto de cada pago) y los movimientos cargados a mano.
+  efectivo = resumenEfectivo(movimientosEfectivo, [...unicos, ...recurrentes]);
 }
+
+/** Lo disponible con el Efectivo ya puesto: el saldo de la solapa Efectivo reemplaza al campo `efectivo` del documento compartido. */
+function dispConEfectivo() {
+  return { ...(disp ?? {}), efectivo: efectivo.saldo };
+}
+
+/** Si ya se puede confiar en el saldo de efectivo: llegó la lectura de los movimientos o la colección no se puede leer (entonces no hay ninguno). */
+const efectivoListo = () => listoEfectivo || Boolean(errorEfectivo);
 
 /** Aviso rojo cuando una colección nueva (recurrentes, cierres) todavía no tiene permiso: lo demás sigue andando. */
 function textoAvisoReglas() {
@@ -234,11 +271,12 @@ function textoAvisoReglas() {
   if (errorCierres?.code === "permission-denied") faltan.push("los reportes de meses cerrados");
   if (errorDisp?.code === "permission-denied") faltan.push("los datos de Disponibilidad y Pagos");
   if (errorDeuda?.code === "permission-denied") faltan.push("los datos de Deuda Copani");
+  if (errorEfectivo?.code === "permission-denied") faltan.push("los movimientos de Efectivo");
   if (errorNotif?.code === "permission-denied" || errorEventos?.code === "permission-denied") faltan.push("los avisos de pagos y vencimientos");
   if (faltan.length) {
     return `Todavía no están habilitados ${faltan.join(" ni ")}: falta actualizar las reglas de Firebase (Firestore → Reglas). Lo demás funciona normal.`;
   }
-  const otro = errorRecurrentes ?? errorCierres ?? errorDisp ?? errorDeuda ?? errorNotif ?? errorEventos;
+  const otro = errorRecurrentes ?? errorCierres ?? errorDisp ?? errorDeuda ?? errorEfectivo ?? errorNotif ?? errorEventos;
   return `No se pudieron cargar algunos datos (${otro?.code ?? otro?.message ?? "error desconocido"}).`;
 }
 
@@ -257,7 +295,7 @@ function render() {
   for (const boton of document.querySelectorAll("#pestanas [data-pestana]")) {
     boton.setAttribute("aria-selected", String(boton.dataset.pestana === pestana));
   }
-  const conAviso = hayLista && Boolean(errorRecurrentes || errorCierres || errorDisp || errorDeuda || errorNotif || errorEventos);
+  const conAviso = hayLista && Boolean(errorRecurrentes || errorCierres || errorDisp || errorDeuda || errorEfectivo || errorNotif || errorEventos);
   $("#aviso-reglas").hidden = !conAviso;
   if (conAviso) $("#aviso-reglas").textContent = textoAvisoReglas();
   if (!usuario) return pintarLogin();
@@ -268,6 +306,7 @@ function render() {
   }
   if (enGastos) pintarLista();
   else if (pestana === "deuda") pintarDeuda();
+  else if (pestana === "efectivo") pintarEfectivo();
   else pintarDisponibilidad();
   if (detalleId) pintarDetalle();
   if (dlgReportes.open) pintarReportes();
@@ -638,6 +677,7 @@ function cerrarDialogos() {
   if (dlgPagos.open) dlgPagos.close();
   if (dlgDeuda.open) dlgDeuda.close();
   if (dlgHistorial.open) dlgHistorial.close();
+  if (dlgEfectivo.open) dlgEfectivo.close();
 }
 
 dlgDetalle.addEventListener("close", () => {
@@ -1201,7 +1241,7 @@ function pintarDisponibilidad() {
   let cursor = null;
   try { cursor = activo?.selectionStart ?? null; } catch { cursor = null; }
 
-  contenido.innerHTML = htmlDisponibilidad({ gastos, hoy, disp, plan, escrito, dias: diasPlazo });
+  contenido.innerHTML = htmlDisponibilidad({ gastos, hoy, disp: dispConEfectivo(), plan, escrito, dias: diasPlazo, efectivo: { saldo: efectivo.saldo, listo: efectivoListo() } });
 
   if (foco) {
     const el = [...contenido.querySelectorAll("[data-foco]")].find((e) => e.dataset.foco === foco);
@@ -1218,7 +1258,7 @@ function pintarDisponibilidad() {
  * escribir y el monto no se guardaría.
  */
 function actualizarVivo() {
-  const partes = partesVivas({ gastos, hoy: hoyISO(), disp, plan, dias: diasPlazo });
+  const partes = partesVivas({ gastos, hoy: hoyISO(), disp: dispConEfectivo(), plan, dias: diasPlazo });
   const poner = (nombre, html) => {
     const lugar = contenido.querySelector(`[data-vivo="${nombre}"]`);
     if (lugar && lugar.innerHTML !== html) lugar.innerHTML = html;
@@ -1284,7 +1324,7 @@ function alternarGasto(id, marcado) {
   const g = pendientesDelPlazo().find((x) => x.id === id);
   if (!g) return pintarDisponibilidad();
   if (marcado) {
-    plan = { ...plan, [id]: { fuente: fuentePorDefecto(g, disp, plan), monto: saldoDe(g) } };
+    plan = { ...plan, [id]: { fuente: fuentePorDefecto(g, dispConEfectivo(), plan), monto: saldoDe(g) } };
   } else {
     const { [id]: _quitado, ...resto } = plan;
     plan = resto;
@@ -1361,7 +1401,7 @@ contenido.addEventListener("click", (ev) => {
   if (paso) return cambiarPlazo(diasPlazo + Number(paso.dataset.plazoPaso)); // ‹ y › del plazo: un día menos / un día más
   const accion = ev.target.closest("[data-accion]")?.dataset.accion;
   if (accion === "plan-sugerir") {
-    plan = sugerirPlan(pendientesDelPlazo(), disp);
+    plan = sugerirPlan(pendientesDelPlazo(), dispConEfectivo());
     escrito = {};
     guardarPlan();
     pintarDisponibilidad();
@@ -1373,9 +1413,9 @@ contenido.addEventListener("click", (ev) => {
     pintarDisponibilidad();
   } else if (accion === "plan-registrar") {
     const pendientes = pendientesDelPlazo();
-    const error = errorDelPlan(plan, pendientes, disp);
+    const error = errorDelPlan(plan, pendientes, dispConEfectivo());
     if (error) return aviso(error);
-    $("#pagos-cuerpo").innerHTML = htmlConfirmarPagos({ pagos: pagosDelPlan(plan, pendientes, hoyISO()), disp, hoy: hoyISO() });
+    $("#pagos-cuerpo").innerHTML = htmlConfirmarPagos({ pagos: pagosDelPlan(plan, pendientes, hoyISO()), disp: dispConEfectivo(), hoy: hoyISO() });
     dlgPagos.showModal();
   }
 });
@@ -1386,7 +1426,7 @@ dlgPagos.addEventListener("click", (ev) => {
   if (accion !== "pagos-confirmar") return;
   const hoy = hoyISO();
   const pendientes = pendientesDelPlazo(); // se vuelve a comprobar con lo que hay ahora (otra persona pudo haber pagado algo)
-  const error = errorDelPlan(plan, pendientes, disp);
+  const error = errorDelPlan(plan, pendientes, dispConEfectivo());
   if (error) {
     $("#error-pagos").textContent = error;
     return;
@@ -1395,12 +1435,14 @@ dlgPagos.addEventListener("click", (ev) => {
   const pagos = pagosDelPlan(plan, pendientes, hoy);
   const total = pagos.reduce((suma, p) => suma + p.monto, 0);
   let descuento = null;
-  if ($("#descontar").checked) {
-    // Solo se tocan los lugares usados, para no pisar lo que otra persona haya cargado en los demás.
-    const usados = resumenPlan(plan, disp).porFuente;
-    const despues = disponibleDespuesDePagar(disp, plan);
+  if ($("#descontar")?.checked) {
+    // Solo se tocan los lugares usados, para no pisar lo que otra persona haya cargado en los demás. El Efectivo no se descuenta acá:
+    // baja solo, porque cada pago hecho con Efectivo queda registrado y la solapa Efectivo lo resta.
+    const usados = resumenPlan(plan, dispConEfectivo()).porFuente;
+    const despues = disponibleDespuesDePagar(dispConEfectivo(), plan);
     descuento = {};
-    for (const f of FUENTES) if (usados[f].asignado > 0) descuento[f] = despues[f];
+    for (const f of FUENTES) if (f !== "efectivo" && usados[f].asignado > 0) descuento[f] = despues[f];
+    if (!Object.keys(descuento).length) descuento = null;
   }
   plan = {};
   escrito = {};
@@ -1431,6 +1473,96 @@ function pagarRemitosUnificados(grupo, monto, hoy, fuente) {
   for (const p of r.partes) registrarPago(p.antes, p.parte, p.saldo, p.saldoAntes);
   datos.guardarVarios(r.partes.map((p) => p.gasto)).catch(falloAlGuardar);
 }
+
+// ---- Efectivo --------------------------------------------------------------------------------
+// Ver docs/vista-efectivo.js (cómo se ve) y "Efectivo" en docs/logica.js (las cuentas). El saldo sale de: saldo inicial + ingresos cargados
+// - egresos cargados - pagos en efectivo de los gastos (esos NO se cargan: ya están en los pagos de cada gasto).
+
+function pintarEfectivo() {
+  const estado = errorEfectivo?.code === "permission-denied" ? "sin-permiso" : efectivoListo() ? "listo" : "cargando";
+  contenido.innerHTML = htmlEfectivo({ resumen: efectivo, mes: mesEfectivo, hoy: hoyISO(), estado });
+}
+
+/** Abre el cuadro para cargar un movimiento nuevo (de un tipo) o corregir uno existente (por su id). */
+function abrirEfectivo(tipo, id = null) {
+  const movimiento = id ? movimientosEfectivo.find((m) => m.id === id) : null;
+  if (id && !movimiento) return aviso("No se encontró ese movimiento. Puede que lo haya borrado otra persona.");
+  $("#efectivo-cuerpo").innerHTML = htmlFormMovimiento({ movimiento, tipo, hoy: hoyISO() });
+  if (!dlgEfectivo.open) dlgEfectivo.showModal();
+}
+
+contenido.addEventListener("click", (ev) => {
+  if (pestana === "disponibilidad" && ev.target.closest('[data-ir="efectivo"]')) { // "Ver" junto al Efectivo de Disponibilidad
+    pestana = "efectivo";
+    escrito = {};
+    render();
+    window.scrollTo(0, 0);
+    return;
+  }
+  if (pestana !== "efectivo") return;
+  const boton = ev.target.closest("[data-efe]");
+  if (!boton) return;
+  if (boton.dataset.efe === "editar") abrirEfectivo(null, boton.dataset.mid);
+  else abrirEfectivo(boton.dataset.efe);
+});
+
+contenido.addEventListener("change", (ev) => {
+  if (ev.target.id !== "sel-mes-efectivo") return;
+  mesEfectivo = ev.target.value;
+  pintarEfectivo();
+});
+
+dlgEfectivo.addEventListener("click", (ev) => {
+  const boton = ev.target.closest("[data-efe]");
+  if (!boton) return;
+  if (boton.dataset.efe === "cancelar") return dlgEfectivo.close();
+  if (boton.dataset.efe === "eliminar") {
+    const id = boton.closest("form")?.dataset.mid;
+    const m = movimientosEfectivo.find((x) => x.id === id);
+    if (!m) return dlgEfectivo.close();
+    if (!confirm(`¿Eliminar este ${m.tipo === "ingreso" ? "ingreso" : "egreso"} de ${formatoPesos(m.monto)} (“${m.concepto}”)? El efectivo disponible se recalcula. No se puede deshacer.`)) return;
+    datos.borrarMovimientoEfectivo(m.id).catch(falloAlGuardar);
+    dlgEfectivo.close();
+    aviso("Movimiento eliminado.");
+  }
+});
+
+// Mientras se escribe el monto se muestra cómo se lee (para no equivocarse con la coma y el punto).
+dlgEfectivo.addEventListener("input", (ev) => {
+  const t = ev.target;
+  const vista = t.dataset?.vista && dlgEfectivo.querySelector(`[data-vista-de="${t.dataset.vista}"]`);
+  if (vista) vista.textContent = textoVistaMonto(t.value);
+  const error = $("#error-efectivo");
+  if (error) error.textContent = "";
+});
+
+dlgEfectivo.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  if (f.id !== "form-efectivo") return;
+  const valores = { fecha: f.fecha.value, tipo: f.tipo.value, monto: parseMonto(f.monto.value), concepto: f.concepto.value };
+  const error = validarMovimientoEfectivo(valores, hoyISO());
+  if (error) {
+    $("#error-efectivo").textContent = error;
+    return;
+  }
+  const id = f.dataset.mid || null;
+  let movimiento;
+  if (id) {
+    const original = movimientosEfectivo.find((m) => m.id === id);
+    if (!original) {
+      $("#error-efectivo").textContent = "Este movimiento ya no existe: puede que lo haya borrado otra persona.";
+      return;
+    }
+    movimiento = editarMovimientoEfectivo(original, valores);
+  } else {
+    movimiento = crearMovimientoEfectivo(valores, { por: usuario?.email ?? "" });
+  }
+  if (mesEfectivo !== "todos") mesEfectivo = mesDe(valores.fecha); // la vista salta al mes del movimiento
+  datos.guardarMovimientoEfectivo(movimiento).catch(falloAlGuardar);
+  dlgEfectivo.close();
+  aviso(textoMovimientoCargado(movimiento));
+});
 
 // ---- Configuración ---------------------------------------------------------------------------
 

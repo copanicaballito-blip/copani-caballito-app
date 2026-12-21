@@ -40,6 +40,9 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   reporte al día de hoy".
 - Notificaciones push a todos los usuarios: vencimientos del día (una vez por día, 8:05), pago registrado y cuenta saldada. Activas
   por defecto; se apagan y encienden en Configuración (por dispositivo).
+- Solapa "Efectivo" (cuarta, abajo): control del efectivo disponible en línea. Arranca con $ 1.000.000 al 21/12/2026. Se cargan ingresos y egresos
+  (fecha, monto, concepto; se corrigen y se borran) y los pagos en efectivo de gastos y remitos descuentan solos. Es el "Efectivo" de "Disponibilidad y
+  Pagos" (ahí solo se ve, con un botón para ir a la solapa).
 
 ## Decisiones
 - "Vencido" NO se elige: se calcula (no pagado + fecha de pago anterior a hoy). El dueño dijo "tres estados"
@@ -298,11 +301,40 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   QUITAR EL ACCESO a alguien = sacar su email de `autorizado()` Y borrar su documento en `usuarios` (o deshabilitarlo en Authentication).
   En modo demo solo hay "Acerca de". "Acerca de" muestra versión instalada, fecha de release y si hay otra publicada (consulta al abrir el
   cuadro; "Buscar actualizaciones" y "Actualizar ahora").
-- Solapas y "Disponibilidad y Pagos" (barra fija abajo: "Gastos" / "Disponibilidad y Pagos"; cuentas en `logica.js`, sección "Disponibilidad y
+- Efectivo (versión 1.9.0; solapa "Efectivo"; lógica pura en `logica.js`, sección "Efectivo", con tests en `test/efectivo.test.js`; HTML en `docs/vista-efectivo.js`;
+  sección "Efectivo" de `app.js`; colección `efectivo`, un documento por movimiento). PEDIDO (21/12/2026): "un control del Efectivo. En la misma aplicación una nueva solapa
+  'Efectivo' donde cargar movimientos e ir viendo el Efectivo Disponible online. Cuando se carga un gasto o pago en efectivo descuenta de esa misma cuenta, y es el efectivo
+  disponible en 'Disponibilidad y Pagos'. Actualmente el efectivo disponible es 1.000.000, empezá con este saldo." MODELO (decisión mía, el dueño no la pidió así): el saldo se
+  CALCULA, no se guarda: EFECTIVO DISPONIBLE = `EFECTIVO_APERTURA` ($ 1.000.000, fecha 2026-12-21; constante en `logica.js`) + ingresos cargados - egresos cargados - pagos en
+  efectivo (`resumenEfectivo`). Los pagos en efectivo NO se cargan dos veces: se leen de los `pagos` que ya guardan los gastos y los remitos (`pagosEnEfectivo` sobre `filasDePagos`,
+  que ahora marca cada fila con `efectivo`), así que quitar un pago o sacar un gasto de "Pagado" devuelve el efectivo solo y no hay nada que sincronizar ni doble descuento.
+  QUÉ ES UN PAGO EN EFECTIVO (`esPagoEnEfectivo`, en este orden): lo elegido en "Cómo se pagó" (`pago.forma === "efectivo"`; también en "Cargar pago" de Deuda Copani) > el lugar del
+  planificador (`pago.fuente === "efectivo"`) > si no se dijo nada, la forma de pago del gasto (`formaPago === "efectivo"`; vale también para el pago que se anota al marcarlo "Pagado" y
+  para los meses de recurrentes). Un gasto "A pagar" con forma Efectivo todavía no descuenta: descuenta al pagarse. Si después se cambia la forma de pago de un gasto ya pagado, el efectivo se
+  recalcula con la nueva (consecuencia del modelo derivado). Un pago de remitos repartido entre varios es UN egreso por el monto total, incluido lo que bajó la deuda congelada ("Pago de
+  Remito 300 · Copani, Deuda congelada"). SOLO CUENTAN los pagos con fecha real (no la de vencimiento que se usa de aproximación para gastos marcados antes de la 1.8.1) y desde la fecha
+  del saldo inicial (los anteriores ya estaban dentro de esos $ 1.000.000); un pago del mismo 21/12 SÍ cuenta (si se cargó antes de publicar esta versión, ya cuenta: avisar al dueño).
+  MOVIMIENTOS (colección `efectivo/{id}`: `{ fecha, tipo "ingreso"|"egreso", monto > 0 (hasta 2 decimales), concepto (<= 120), creadoEn, por }`; `validarMovimientoEfectivo`: fecha desde el
+  saldo inicial y no futura, concepto obligatorio; `crearMovimientoEfectivo`, `editarMovimientoEfectivo` conserva quién y cuándo lo cargó): cualquier persona autorizada los carga, corrige
+  y borra (no hay historial de cambios). La pantalla muestra el efectivo grande (verde; si es negativo dice "Faltante de efectivo" en rojo: se permite, no se bloquea ningún pago),
+  "+ Ingreso" / "− Egreso", un selector de mes (por defecto el actual) con Ingresos y Egresos del mes (el saldo inicial no cuenta como ingreso; los pagos en efectivo sí como egresos) y la
+  lista del mes, más reciente primero, con el saldo que quedó después de cada renglón (en un mismo día: saldo inicial, ingresos, egresos, pagos). Los pagos figuran como "Pago en efectivo"
+  y no se editan ahí (se corrigen en el gasto o remito); la fila del saldo inicial tampoco. INTEGRACIÓN CON DISPONIBILIDAD Y PAGOS: `app.js` arma `dispConEfectivo()` = documento
+  `disponibilidad/actual` con `efectivo` reemplazado por el saldo calculado y lo usa en todas las cuentas (totales, planificador, "Sugerir", "Queda en…"); en la solapa el Efectivo es de solo
+  lectura (con "Ver"); el campo `efectivo` guardado en `disponibilidad/actual` queda SIN USO (se conserva en la base y en las reglas; `disponiblesDe` trunca a 0 el negativo, así que con
+  faltante de efectivo el total disponible lo cuenta como $ 0 y la solapa muestra el negativo en rojo). "Descontar lo pagado de lo disponible" ya NO toca el Efectivo (cada pago hecho
+  "Con Efectivo" ya queda registrado con `fuente: "efectivo"` y baja el saldo solo; descontarlo también lo contaría dos veces): solo descuenta Mercado Pago, MP Futuro y Galicia, y si el
+  plan usa solo Efectivo la casilla no aparece. Mientras llega la primera lectura de `efectivo` el saldo se ve como "…". REGLAS: nueva colección `efectivo` (`movimientoEfectivoValido`;
+  leer/crear/modificar/borrar con `permitido()`); HAY QUE REPUBLICARLAS A MANO. Sin eso NO es fatal: aviso rojo ("los movimientos de Efectivo"), el saldo se calcula igual con el saldo
+  inicial y los pagos en efectivo y la pantalla avisa que todavía no se pueden cargar movimientos. QUEDÓ FUERA (no se pidió): arqueo / "ajustar al saldo real" (hoy se corrige cargando un
+  ingreso o egreso), historial de quién corrigió qué, un campo para editar el saldo inicial (es una constante), avisos push de movimientos de efectivo, y mostrar el efectivo en el Excel/PDF.
+  Probado en Chromium con Firebase simulado (`probar-v21`: cargar/corregir/borrar, validaciones, pagos por Gastos, "Pagado", quitar pago, planificador, remito en efectivo, otra persona
+  cargando en vivo, faltante, reglas sin actualizar); NO probado con Firebase real ni en celular real.
+- Solapas y "Disponibilidad y Pagos" (barra fija abajo: "Gastos" / "Disponibilidad y Pagos" / "Deuda Copani" / "Efectivo"; cuentas en `logica.js`, sección "Disponibilidad y
   pagos"; HTML en `docs/vista-disponibilidad.js`; eventos en `app.js`; colección `disponibilidad`, un solo documento, `actual`).
   TOTAL A PAGAR = suma del SALDO (monto - pagos) de los gastos no pagados con fecha <= hoy + PLAZO (ver "PLAZO" abajo; con plazo 0 es el "total a pagar hoy"
-  de siempre: vencidos de cualquier mes + los que vencen hoy, incluidos los meses de gastos recurrentes). DISPONIBLES: Mercado Pago, Mercado Pago Futuro, Galicia, Efectivo (enteros >= 0, compartidos por
-  todos; se guardan de a un campo con `setDoc(..., {merge:true})` para no pisar lo que otra persona cargó en otro lugar; muestran quién y cuándo y
+  de siempre: vencidos de cualquier mes + los que vencen hoy, incluidos los meses de gastos recurrentes). DISPONIBLES: Mercado Pago, Mercado Pago Futuro, Galicia (con centavos >= 0, compartidos por
+  todos; el Efectivo desde la 1.9.0 sale de la solapa Efectivo, ver "Efectivo"; se guardan de a un campo con `setDoc(..., {merge:true})` para no pisar lo que otra persona cargó en otro lugar; muestran quién y cuándo y
   avisan si son de otro día). SALDO o FALTANTE = total disponible - total a pagar.
   PLAZO Y CUATRO TOTALES (versión 1.8.0; `DIAS_PLAZO_INICIAL` = 10, `DIAS_PLAZO_MAXIMO` = 30, `normalizarDias`, `gastosAPagar(gastos, hoy, dias)` y `totalesAPagar(gastos, hoy, dias)`
   en `logica.js`; `htmlPlazo`/`cajaTotal` en `vista-disponibilidad.js`; `diasPlazo`, `cambiarPlazo`, `pendientesDelPlazo` en `app.js`). PEDIDO (5/12/2026): "que en Disponibilidad y Pagos se vean
@@ -414,6 +446,7 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   `automatizacion/package.json`; `npm ci --prefix automatizacion`). Pruebas con un Firebase y un servicio de push FALSOS que descifra lo
   recibido (`automatizacion/test/servidor-falso.js`, `servicio-push-falso.js`; necesita `openssl` para el certificado de prueba).
 - `.github/workflows/notificaciones.yml`: horarios y ejecución del envío. `ci.yml` instala las dependencias y corre los tests.
+- `docs/vista-efectivo.js`: la solapa Efectivo y el cuadro para cargar/corregir un movimiento (HTML sin DOM, probado en `test/vistas.test.js`).
 - `docs/vista-disponibilidad.js` y `docs/vista-config.js`: arman el HTML de la solapa "Disponibilidad y Pagos" y del cuadro de Configuración (`app.js`
   los dibuja y atiende los toques). Sin DOM: se prueban en Node (`test/vistas.test.js`).
 - `docs/app.js`, `docs/index.html`, `docs/estilos.css`: pantallas.
@@ -441,6 +474,10 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   no se puede avanzar sin conflicto o el CI falla, NO se fuerza: se corrige o se avisa; no se publica nada que el dueño no haya pedido ni nada con
   pruebas en rojo; los cambios solo de documentación no se publican aparte (viajan con la próxima versión). Esta autorización cubre publicar en
   `main`; cualquier otra acción hacia afuera (borrar ramas, cambiar ajustes del repositorio, abrir PR) sigue necesitando su pedido.
+- REGLAS DE LA VERSIÓN 1.9 (Efectivo; hay que republicarlas a mano): agregan la función `movimientoEfectivoValido` y la colección `efectivo`. Se pega desde `function gastoValido(g) {`
+  hasta el final (el bloque `autorizado()` con los emails reales NO se toca). Sin eso: aviso rojo y no se pueden cargar movimientos de efectivo (el saldo igual se calcula).
+- EFECTIVO, por confirmar con el dueño (decisiones mías): saldo inicial dado como constante al 21/12/2026; qué pagos cuentan como efectivo (forma elegida > lugar del planificador > forma de
+  pago del gasto); que se permita saldo negativo; que "Descontar de lo disponible" ya no toque el Efectivo; que los pagos en efectivo ya cargados el 21/12 cuenten. Probar en un celular real.
 - REGLAS DE LA VERSIÓN 1.3 (Deuda Copani; hay que republicarlas a mano): permiten los campos `remito`/`fechaRemito`/`cargadoEn` en los gastos, montos con centavos
   (`is number`) en gastos, disponibilidad y eventos, y la colección `deuda` (documento `copani`). Se pega desde `function gastoValido(g) {` hasta el final (el bloque
   `autorizado()` con los emails reales NO se toca). Sin eso: aviso rojo y no se pueden cargar remitos (ni montos con centavos).

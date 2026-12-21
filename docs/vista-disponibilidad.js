@@ -3,8 +3,9 @@
 //  0. Plazo: se elige de 0 (solo hoy) a 30 días hacia adelante (por defecto 10) y se ven los pagos de ese plazo.
 //  1. Total a pagar = saldo de los vencidos + los que vencen hoy ("al día") + los que vencen en los próximos días
 //     ("por vencer", hasta el plazo elegido). Se muestran los tres grupos y el total.
-//  2. Disponible en Mercado Pago, Mercado Pago Futuro, Galicia y Efectivo (lo cargan las personas; es compartido),
-//     su suma, y el saldo o faltante contra el total a pagar.
+//  2. Disponible en Mercado Pago, Mercado Pago Futuro, Galicia (lo cargan las personas; es compartido) y Efectivo (se calcula en la
+//     solapa Efectivo: saldo inicial + ingresos - egresos - pagos en efectivo; acá solo se ve), su suma, y el saldo o faltante
+//     contra el total a pagar.
 //  3. Planificador: se tildan los gastos que se van a pagar, con qué fuente y cuánto; se ve cuánto queda en cada una y
 //     se registran los pagos juntos.
 import {
@@ -172,13 +173,26 @@ export function partesVivas({ gastos, hoy, disp, plan, dias = 0 }) {
   return { total, resultado: resultadoHtml, tabla, barra, quedas, cantidad: rp.cantidad };
 }
 
+/** El Efectivo en "Disponible": no se escribe acá, es el saldo de la solapa Efectivo (con un botón para ir a verlo). */
+function htmlEfectivoDisponible(efectivo) {
+  const saldo = efectivo?.saldo ?? 0;
+  const listo = efectivo?.listo !== false;
+  return `
+      <div class="disp-efectivo">
+        <span>${esc(etiquetaFuente("efectivo"))}<small>según la solapa Efectivo${saldo < 0 && listo ? ": se pagó más de lo cargado (acá cuenta como $ 0)" : ""}</small></span>
+        <span class="valor${saldo < 0 ? " rojo" : ""}" id="disp-efectivo-valor">${listo ? formatoPesos(saldo) : "…"}</span>
+        <button type="button" data-ir="efectivo">Ver</button>
+      </div>`;
+}
+
 /**
  * @param gastos todos los gastos (los comunes y los meses de los recurrentes)
- * @param disp   { mp, mp_futuro, galicia, efectivo, actualizadoEn, por } o null
+ * @param disp   { mp, mp_futuro, galicia, efectivo, actualizadoEn, por } o null (`efectivo` ya es el saldo de la solapa Efectivo)
+ * @param efectivo { saldo, listo }: el saldo de la solapa Efectivo tal cual (puede ser negativo) y si ya se leyó
  * @param plan   { [idGasto]: { fuente, monto } }
  * @param escrito lo que se está escribiendo ahora en los campos ({ "disp:mp": "1.5", "plan:<id>": "…" })
  */
-export function htmlDisponibilidad({ gastos, hoy, disp, plan, escrito = {}, dias = 0 }) {
+export function htmlDisponibilidad({ gastos, hoy, disp, plan, escrito = {}, dias = 0, efectivo = null }) {
   const plazo = normalizarDias(dias);
   const pendientes = gastosAPagar(gastos, hoy, plazo);
   const hasta = totalesAPagar([], hoy, plazo).hasta;
@@ -186,7 +200,7 @@ export function htmlDisponibilidad({ gastos, hoy, disp, plan, escrito = {}, dias
   const rp = resumenPlan(plan, disp);
   const vivas = partesVivas({ gastos, hoy, disp, plan, dias: plazo });
 
-  const campos = FUENTES.map((f) => {
+  const campos = FUENTES.filter((f) => f !== "efectivo").map((f) => {
     const valor = escrito[`disp:${f}`] ?? (d[f] ? conPuntos(d[f]) : "");
     return `
       <label>${esc(etiquetaFuente(f))}
@@ -227,8 +241,9 @@ export function htmlDisponibilidad({ gastos, hoy, disp, plan, escrito = {}, dias
 
       <section class="tarjeta disp-fondos" aria-label="Disponible">
         <h2>Disponible</h2>
-        <p class="nota">Cargá cuánto hay en cada lugar. Lo ven todos los usuarios. ${textoCarga(disp, hoy)}</p>
+        <p class="nota">Cargá cuánto hay en Mercado Pago, Mercado Pago Futuro y Galicia. Lo ven todos los usuarios. ${textoCarga(disp, hoy)} El efectivo no se carga acá: se lleva en la solapa Efectivo y se descuenta solo cuando se paga en efectivo.</p>
         ${campos}
+        ${htmlEfectivoDisponible(efectivo ?? { saldo: d.efectivo, listo: true })}
         <div data-vivo="resultado">${vivas.resultado}</div>
       </section>
 
@@ -242,6 +257,7 @@ export function htmlConfirmarPagos({ pagos, disp, hoy }) {
   const porFuente = {};
   for (const p of pagos) porFuente[p.fuente] = (porFuente[p.fuente] ?? 0) + p.monto;
   const d = disponiblesDe(disp);
+  const manuales = Object.keys(porFuente).filter((f) => f !== "efectivo"); // el efectivo baja solo: sale de los pagos que se registran
   return `
     <h2>Registrar ${pagos.length} ${pagos.length === 1 ? "pago" : "pagos"}</h2>
     <p class="nota">Se anotan con fecha de hoy (${formatoFecha(hoy)}). Un gasto que se paga completo pasa a “Pagado”; si pagás una parte, sigue pendiente por lo que falta.</p>
@@ -250,7 +266,12 @@ export function htmlConfirmarPagos({ pagos, disp, hoy }) {
         <li><span>${esc(p.gasto.descripcion)}<small>con ${esc(etiquetaFuente(p.fuente))}${p.despues.estado === "pagado" ? " · queda pagado" : ` · sigue pendiente por ${formatoPesos(saldoDe(p.despues))}`}</small></span><strong>${formatoPesos(p.monto)}</strong></li>`).join("")}
       <li><span><strong>Total</strong></span><strong>${formatoPesos(total)}</strong></li>
     </ul>
-    <label class="check"><input type="checkbox" id="descontar" checked><span>Descontar lo pagado de lo disponible (${Object.keys(porFuente).map((f) => `${esc(etiquetaFuente(f))}: ${formatoPesos(d[f])} → ${formatoPesos(Math.max(0, d[f] - porFuente[f]))}`).join(" · ")})</span></label>
+    ${manuales.length
+      ? `<label class="check"><input type="checkbox" id="descontar" checked><span>Descontar lo pagado de lo disponible (${manuales.map((f) => `${esc(etiquetaFuente(f))}: ${formatoPesos(d[f])} → ${formatoPesos(Math.max(0, d[f] - porFuente[f]))}`).join(" · ")})</span></label>`
+      : ""}
+    ${porFuente.efectivo
+      ? `<p class="nota">Lo que se paga con Efectivo (${formatoPesos(porFuente.efectivo)}) baja solo el efectivo disponible: Efectivo ${formatoPesos(d.efectivo)} → ${formatoPesos(Math.max(0, d.efectivo - porFuente.efectivo))}.</p>`
+      : ""}
     <p class="error" id="error-pagos" role="alert"></p>
     <div class="acciones">
       <button type="button" data-accion="pagos-cancelar">Cancelar</button>

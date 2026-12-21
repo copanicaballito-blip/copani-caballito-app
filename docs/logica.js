@@ -1281,7 +1281,7 @@ const NOTA_MARCADO = "Marcado como pagado";
 
 /**
  * Los PAGOS de una lista de gastos (uno por pago real, no uno por remito), el más reciente primero. Cada fila: { fecha, monto, forma, nota,
- * destinos, aDeuda, manual, fechaEstimada, tipo, juntados }.
+ * destinos, aDeuda, manual, fechaEstimada, tipo, juntados, efectivo }. `efectivo`: el pago salió del efectivo (ver "Efectivo" más abajo).
  *  - Un gasto marcado "Pagado" desde la versión 1.8.1 guarda un pago con la fecha del día (`manual: true`). Los marcados ANTES no guardaron
  *    nada: figuran igual, por lo que faltaba, con la fecha de VENCIMIENTO del gasto como aproximación (`fechaEstimada: true`), así entran en el
  *    mes y el total del detalle. Solo si el gasto no tuviera fecha de vencimiento la fila queda sin fecha (""), al final.
@@ -1305,7 +1305,7 @@ export function filasDePagos(gastos, { soloRemitos = false } = {}) {
   for (const g of gastos) {
     if (esRemito(g)) {
       const d = detalleRemito(g);
-      if (d.manual > 0) filas.push({ fecha: g.fechaPago ?? "", monto: d.manual, forma: formaDelPago({}, g), nota: NOTA_MARCADO, destinos: [{ etiqueta: g.descripcion, monto: d.manual }], aDeuda: 0, manual: true, fechaEstimada: Boolean(g.fechaPago), tipo: "remito", juntados: false });
+      if (d.manual > 0) filas.push({ fecha: g.fechaPago ?? "", monto: d.manual, forma: formaDelPago({}, g), nota: NOTA_MARCADO, destinos: [{ etiqueta: g.descripcion, monto: d.manual }], aDeuda: 0, manual: true, fechaEstimada: Boolean(g.fechaPago), tipo: "remito", juntados: false, efectivo: esPagoEnEfectivo({}, g) });
       for (const p of d.pagos) {
         const clave = p.pagoId ? `id:${p.pagoId}` : `h:${p.fecha}|${p.forma ?? ""}|${p.fuente ?? ""}|${p.nota ?? ""}`;
         let fila = porClave.get(clave);
@@ -1314,7 +1314,7 @@ export function filasDePagos(gastos, { soloRemitos = false } = {}) {
           fila.aDeuda = aCentavos(fila.aDeuda + p.excedente);
           if (!p.pagoId) fila.juntados = true;
         } else {
-          fila = { fecha: p.fecha, monto: aCentavos(p.monto), forma: formaDelPago(p, g), nota: p.nota ?? "", destinos: [], aDeuda: aCentavos(p.excedente), manual: false, fechaEstimada: false, tipo: "remito", juntados: false };
+          fila = { fecha: p.fecha, monto: aCentavos(p.monto), forma: formaDelPago(p, g), nota: p.nota ?? "", destinos: [], aDeuda: aCentavos(p.excedente), manual: false, fechaEstimada: false, tipo: "remito", juntados: false, efectivo: esPagoEnEfectivo(p, g) };
           porClave.set(clave, fila);
           filas.push(fila);
         }
@@ -1322,10 +1322,10 @@ export function filasDePagos(gastos, { soloRemitos = false } = {}) {
       }
     } else if (!soloRemitos && !g.agrupado) {
       for (const p of g.pagos ?? []) {
-        filas.push({ fecha: p.fecha, monto: p.monto, forma: formaDelPago(p, g), nota: p.nota ?? (p.manual ? NOTA_MARCADO : ""), destinos: [{ etiqueta: g.descripcion, monto: p.monto }], aDeuda: 0, manual: Boolean(p.manual), fechaEstimada: false, tipo: "gasto", juntados: false });
+        filas.push({ fecha: p.fecha, monto: p.monto, forma: formaDelPago(p, g), nota: p.nota ?? (p.manual ? NOTA_MARCADO : ""), destinos: [{ etiqueta: g.descripcion, monto: p.monto }], aDeuda: 0, manual: Boolean(p.manual), fechaEstimada: false, tipo: "gasto", juntados: false, efectivo: esPagoEnEfectivo(p, g) });
       }
       const faltaba = aCentavos(g.monto - totalPagos(g));
-      if (estaPagado(g) && faltaba > 0) filas.push({ fecha: g.fechaPago ?? "", monto: faltaba, forma: formaDelPago({}, g), nota: NOTA_MARCADO, destinos: [{ etiqueta: g.descripcion, monto: faltaba }], aDeuda: 0, manual: true, fechaEstimada: Boolean(g.fechaPago), tipo: "gasto", juntados: false });
+      if (estaPagado(g) && faltaba > 0) filas.push({ fecha: g.fechaPago ?? "", monto: faltaba, forma: formaDelPago({}, g), nota: NOTA_MARCADO, destinos: [{ etiqueta: g.descripcion, monto: faltaba }], aDeuda: 0, manual: true, fechaEstimada: Boolean(g.fechaPago), tipo: "gasto", juntados: false, efectivo: esPagoEnEfectivo({}, g) });
     }
   }
   return filas
@@ -1351,4 +1351,112 @@ export function totalesDePagos(filas) {
     total: aCentavos(filas.reduce((suma, f) => suma + f.monto, 0)),
     aDeuda: aCentavos(filas.reduce((suma, f) => suma + f.aDeuda, 0)),
   };
+}
+
+// ---- Efectivo ---------------------------------------------------------------------------------
+// Solapa "Efectivo": cuánto efectivo hay disponible. EFECTIVO DISPONIBLE = saldo inicial + ingresos cargados - egresos cargados - pagos en
+// efectivo. Los ingresos y egresos son movimientos que carga la gente (colección `efectivo`). Los pagos en efectivo NO se cargan dos veces:
+// se toman de los pagos que ya guardan los gastos y los remitos (`pagos`), así que si se quita un pago el efectivo vuelve solo y no hay
+// nada que sincronizar. Un pago es en efectivo si se eligió "Efectivo" al cargarlo, si el planificador lo pagó con Efectivo o, si no se
+// dijo nada, si la forma de pago del gasto es Efectivo (también al marcar un gasto como "Pagado").
+
+/** Saldo inicial del Efectivo y desde cuándo se cuentan los pagos (los anteriores ya estaban dentro de ese saldo). */
+export const EFECTIVO_APERTURA = { monto: 1000000, fecha: "2026-12-21" };
+export const TIPOS_EFECTIVO = ["ingreso", "egreso"];
+export const ETIQUETAS_TIPO_EFECTIVO = { ingreso: "Ingreso", egreso: "Egreso" };
+export const CONCEPTO_EFECTIVO_MAX = 120;
+export const MONTO_EFECTIVO_MAX = 100000000000; // tope razonable por movimiento (lo repiten las reglas de Firestore)
+
+/** ¿Este pago salió del efectivo? Manda lo elegido al cargarlo ("Cómo se pagó"), después el lugar del planificador y, si no, la forma de pago del gasto. */
+export function esPagoEnEfectivo(pago, gasto) {
+  if (pago?.forma) return pago.forma === "efectivo";
+  if (pago?.fuente) return pago.fuente === "efectivo";
+  return gasto?.formaPago === "efectivo";
+}
+
+/** Mensaje de error en español si el movimiento no se puede guardar, o null. No se aceptan fechas anteriores al saldo inicial ni futuras. */
+export function validarMovimientoEfectivo(m, hoy, apertura = EFECTIVO_APERTURA) {
+  if (!TIPOS_EFECTIVO.includes(m?.tipo)) return "Elegí si es un ingreso o un egreso.";
+  if (!esMonto(m.monto) || m.monto <= 0) return "Escribí el monto, por ejemplo 50000 o 50000,50.";
+  if (m.monto > MONTO_EFECTIVO_MAX) return "El monto es demasiado grande.";
+  if (!fechaValida(m.fecha)) return "Elegí la fecha del movimiento.";
+  if (m.fecha < apertura.fecha) return `El saldo inicial es del ${formatoFecha(apertura.fecha)}: cargá movimientos de esa fecha en adelante.`;
+  if (m.fecha > hoy) return "La fecha no puede ser futura.";
+  const concepto = String(m.concepto ?? "").trim();
+  if (!concepto) return "Escribí el concepto (para qué fue el movimiento).";
+  if (concepto.length > CONCEPTO_EFECTIVO_MAX) return `El concepto es muy largo (máximo ${CONCEPTO_EFECTIVO_MAX} letras).`;
+  return null;
+}
+
+/** El documento de un movimiento nuevo (sin id): { fecha, tipo, monto, concepto, creadoEn, por? }. */
+export function crearMovimientoEfectivo({ fecha, tipo, monto, concepto }, { por = "", ahora = new Date() } = {}) {
+  const mov = { fecha, tipo, monto: aCentavos(monto), concepto: String(concepto).trim(), creadoEn: ahora.toISOString() };
+  if (por) mov.por = por;
+  return mov;
+}
+
+/** Un movimiento editado: cambia fecha, tipo, monto y concepto; conserva su id y quién y cuándo lo cargó. */
+export function editarMovimientoEfectivo(mov, { fecha, tipo, monto, concepto }) {
+  return { ...mov, fecha, tipo, monto: aCentavos(monto), concepto: String(concepto).trim() };
+}
+
+/** Los pagos en efectivo que cuentan: con fecha real (no la de vencimiento que se usa de aproximación) y desde la fecha del saldo inicial. */
+export function pagosEnEfectivo(gastos, apertura = EFECTIVO_APERTURA) {
+  return filasDePagos(gastos).filter((f) => f.efectivo && f.fecha && !f.fechaEstimada && f.fecha >= apertura.fecha);
+}
+
+/**
+ * El Efectivo completo. `movimientos` son los cargados a mano ({ id, fecha, tipo, monto, concepto, creadoEn?, por? }) y `gastos` los gastos
+ * SIN unificar (los de una sola vez + los meses de los recurrentes). Devuelve:
+ *  - saldo: el efectivo disponible (puede ser negativo si se pagó más de lo que había).
+ *  - filas: cada movimiento con su saldo después de aplicarlo, el más reciente primero. Cada fila: { origen: "apertura" | "manual" | "pago",
+ *    id?, fecha, tipo, monto, concepto, saldo, nota?, por? }.
+ *  - ingresos y egresos: lo cargado a mano y lo pagado en efectivo, sin contar el saldo inicial.
+ */
+export function resumenEfectivo(movimientos, gastos, apertura = EFECTIVO_APERTURA) {
+  const entradas = [{ origen: "apertura", fecha: apertura.fecha, tipo: "ingreso", monto: apertura.monto, concepto: "Saldo inicial", rango: 0, orden: "" }];
+  for (const m of movimientos ?? []) {
+    if (!TIPOS_EFECTIVO.includes(m?.tipo) || !esMonto(m.monto) || !fechaValida(m.fecha)) continue; // un documento raro no rompe la pantalla
+    const e = { origen: "manual", id: m.id, fecha: m.fecha, tipo: m.tipo, monto: m.monto, concepto: String(m.concepto ?? ""), rango: m.tipo === "ingreso" ? 1 : 2, orden: m.creadoEn ?? "" };
+    if (m.por) e.por = m.por;
+    entradas.push(e);
+  }
+  for (const f of pagosEnEfectivo(gastos, apertura)) {
+    const destinos = [...f.destinos.map((d) => d.etiqueta), ...(f.aDeuda > 0 ? ["Deuda congelada"] : [])];
+    entradas.push({ origen: "pago", fecha: f.fecha, tipo: "egreso", monto: f.monto, concepto: `Pago de ${destinos.join(", ")}`, nota: f.nota, rango: 3, orden: "" });
+  }
+  // De más viejo a más nuevo (en un mismo día: el saldo inicial, los ingresos, los egresos y al final los pagos) para ir sumando el saldo.
+  const cronologico = entradas
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => a.e.fecha.localeCompare(b.e.fecha) || a.e.rango - b.e.rango || a.e.orden.localeCompare(b.e.orden) || a.i - b.i)
+    .map(({ e }) => e);
+  let saldo = 0;
+  let ingresos = 0;
+  let egresos = 0;
+  const filas = cronologico.map(({ rango: _r, orden: _o, ...fila }) => {
+    saldo = aCentavos(saldo + (fila.tipo === "ingreso" ? fila.monto : -fila.monto));
+    if (fila.origen !== "apertura") {
+      if (fila.tipo === "ingreso") ingresos = aCentavos(ingresos + fila.monto);
+      else egresos = aCentavos(egresos + fila.monto);
+    }
+    return { ...fila, saldo };
+  });
+  return { saldo, filas: filas.reverse(), ingresos, egresos };
+}
+
+/** Los meses ("aaaa-mm", del más nuevo al más viejo) con movimientos; siempre incluye el mes de `hoy`. */
+export function mesesDeEfectivo(filas, hoy) {
+  return [...new Set([mesDe(hoy), ...filas.map((f) => mesDe(f.fecha))])].sort().reverse();
+}
+
+/** Lo que entró y lo que salió en un mes ("aaaa-mm") o en todos ("todos"), sin contar el saldo inicial. */
+export function totalesDeEfectivo(filas, mes) {
+  const r = { ingresos: 0, egresos: 0, cantidad: 0 };
+  for (const f of filas) {
+    if (f.origen === "apertura" || (mes !== "todos" && mesDe(f.fecha) !== mes)) continue;
+    if (f.tipo === "ingreso") r.ingresos = aCentavos(r.ingresos + f.monto);
+    else r.egresos = aCentavos(r.egresos + f.monto);
+    r.cantidad += 1;
+  }
+  return r;
 }

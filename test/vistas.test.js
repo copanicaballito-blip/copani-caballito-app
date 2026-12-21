@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { htmlConfirmarPagos, htmlDisponibilidad, partesVivas, conPuntos } from "../docs/vista-disponibilidad.js";
 import { htmlConfig, htmlContacto, htmlEstadoVersion, htmlNotificaciones, textoVistaWhapp } from "../docs/vista-config.js";
-import { agregarPago, crearRemito, gastosAPagar, hoyISO, pagosDelPlan, remitosDe } from "../docs/logica.js";
+import { agregarPago, crearRemito, gastosAPagar, hoyISO, pagosDelPlan, remitosDe, resumenEfectivo } from "../docs/logica.js";
+import { htmlEfectivo, htmlFormMovimiento, textoMovimientoCargado } from "../docs/vista-efectivo.js";
 import { htmlDeuda, htmlFormDeuda, htmlFormPago, htmlFormRemito, htmlListaRemitos, htmlFiltrosRemitos, htmlTotalesRemitos, textoVistaMonto, htmlVistaPago, textoPlazoRemito } from "../docs/vista-deuda.js";
 
 const HOY = "2026-12-10";
@@ -29,12 +30,14 @@ test("Disponibilidad: lo que escribe la gente (nombres, emails, ids) se escapa y
   assert.ok(html.includes('data-plan-sel="a~2026-11"') && html.includes('data-plan-monto="a~2026-11"'));
 });
 
-test("Disponibilidad: muestra el total, los 4 campos, el resultado y el planificador", () => {
+test("Disponibilidad: muestra el total, los 3 campos, el efectivo de solo lectura, el resultado y el planificador", () => {
   const html = htmlDisponibilidad({ gastos: GASTOS, hoy: HOY, disp: DISP, plan: {} });
   for (const texto of ["Total a pagar hoy (10/12/2026)", "$ 138.000", "Mercado Pago", "Mercado Pago Futuro", "Galicia", "Efectivo", "Total disponible", "$ 120.000", "Faltante", "$ 18.000", "¿Qué pagás hoy?", "Sugerir qué pagar"]) {
     assert.ok(html.includes(texto), `falta "${texto}"`);
   }
-  assert.equal((html.match(/data-disp="/g) ?? []).length, 4, "cuatro campos");
+  assert.equal((html.match(/data-disp="/g) ?? []).length, 3, "tres campos que se escriben: el efectivo sale de la solapa Efectivo");
+  assert.ok(!html.includes('data-disp="efectivo"'), "el efectivo no se escribe acá");
+  assert.ok(html.includes('data-ir="efectivo"') && html.includes("según la solapa Efectivo"), "con un botón para ir a verlo");
   assert.equal((html.match(/data-plan-sel="/g) ?? []).length, 2, "un renglón por gasto a pagar");
   assert.ok(html.includes('value="50.000"') && html.includes('value="70.000"'), "los montos con puntos");
   assert.ok(html.includes('placeholder="0"'));
@@ -145,6 +148,85 @@ test("confirmación de pagos: resume qué se paga, con qué y cómo queda", () =
   assert.ok(html.includes('id="descontar" checked'), "descontar viene tildado");
   assert.ok(!html.includes("<img"), "escapado");
   assert.equal(agregarPago(GASTOS[1], { fecha: HOY, monto: 38000 }).estado, "pagado");
+});
+
+test("Disponibilidad: el efectivo se muestra con el saldo de la solapa Efectivo (negativo en rojo, '…' mientras se lee)", () => {
+  const con = htmlDisponibilidad({ gastos: GASTOS, hoy: HOY, disp: { ...DISP, efectivo: 1000000 }, plan: {}, efectivo: { saldo: 1000000, listo: true } });
+  assert.match(con, /id="disp-efectivo-valor">\$ 1\.000\.000</);
+  const neg = htmlDisponibilidad({ gastos: GASTOS, hoy: HOY, disp: { ...DISP, efectivo: -5000 }, plan: {}, efectivo: { saldo: -5000, listo: true } });
+  assert.match(neg, /class="valor rojo" id="disp-efectivo-valor">-\$ 5\.000</);
+  assert.ok(neg.includes("acá cuenta como $ 0"));
+  const leyendo = htmlDisponibilidad({ gastos: GASTOS, hoy: HOY, disp: DISP, plan: {}, efectivo: { saldo: 0, listo: false } });
+  assert.match(leyendo, /id="disp-efectivo-valor">…</);
+});
+
+test("confirmación de pagos con Efectivo: no ofrece descontarlo a mano (baja solo desde la solapa Efectivo)", () => {
+  const plan = { b: { fuente: "efectivo", monto: 38000 } };
+  const pagos = pagosDelPlan(plan, gastosAPagar(GASTOS, HOY), HOY);
+  const solo = htmlConfirmarPagos({ pagos, disp: { ...DISP, efectivo: 100000 }, hoy: HOY });
+  assert.ok(!solo.includes('id="descontar"'), "sin otros lugares no hay nada para descontar a mano");
+  assert.ok(solo.includes("Efectivo $ 100.000 → $ 62.000") && solo.includes("baja solo el efectivo disponible"));
+  const mixto = htmlConfirmarPagos({
+    pagos: pagosDelPlan({ ...plan, "a~2026-11": { fuente: "galicia", monto: 60000 } }, gastosAPagar(GASTOS, HOY), HOY),
+    disp: { ...DISP, efectivo: 100000 }, hoy: HOY,
+  });
+  assert.ok(mixto.includes('id="descontar" checked') && mixto.includes("Galicia: $ 70.000 → $ 10.000"));
+  assert.ok(!/Descontar lo pagado de lo disponible \([^)]*Efectivo/.test(mixto), "el efectivo no figura en el descuento manual");
+});
+
+test("Efectivo: saldo grande, ingresos y egresos del mes y la lista con el saldo de cada movimiento", () => {
+  const resumen = resumenEfectivo(
+    [{ id: "m1", fecha: "2026-12-22", tipo: "ingreso", monto: 300000, concepto: "Caja del sábado", por: "ana@ejemplo.com" }],
+    [g("luz", "Luz", 40000, "2026-12-22", { pagos: [{ fecha: "2026-12-22", monto: 40000, forma: "efectivo" }], estado: "pagado" })],
+  );
+  const html = htmlEfectivo({ resumen, mes: "2026-12", hoy: "2026-12-22" });
+  assert.match(html, /Efectivo disponible/);
+  assert.match(html, /id="efectivo-saldo">\$ 1\.260\.000</);
+  assert.match(html, /Ingresos<\/span><strong class="verde">\$ 300\.000/);
+  assert.match(html, /Egresos<\/span><strong class="rojo">\$ 40\.000/);
+  assert.ok(html.includes("Saldo inicial") && html.includes("Caja del sábado") && html.includes("Pago de Luz"));
+  assert.ok(html.includes("Cargado por ana@ejemplo.com") && html.includes('data-efe="editar" data-mid="m1"'), "los cargados a mano se pueden corregir");
+  assert.equal((html.match(/data-efe="editar"/g) ?? []).length, 1, "los pagos y el saldo inicial no se editan acá");
+  assert.ok(html.includes('data-efe="ingreso"') && html.includes('data-efe="egreso"'));
+  assert.match(html, /Efectivo después: <b class="">\$ 1\.260\.000/);
+  assert.ok(!/\bundefined\b|NaN|\[object/.test(html));
+});
+
+test("Efectivo: negativo = 'Faltante' en rojo; mes sin movimientos; sin permiso; leyendo", () => {
+  const neg = htmlEfectivo({ resumen: resumenEfectivo([{ id: "m", fecha: "2026-12-22", tipo: "egreso", monto: 1200000, concepto: "Compra" }], []), mes: "2026-12", hoy: "2026-12-22" });
+  assert.ok(neg.includes("Faltante de efectivo") && neg.includes('id="efectivo-saldo">$ 200.000<'));
+  assert.ok(!neg.includes("deuda-monto ef-saldo favor"), "el faltante no va en verde");
+  const vacio = htmlEfectivo({ resumen: resumenEfectivo([], []), mes: "2027-01", hoy: "2026-12-22" });
+  assert.ok(vacio.includes("Diciembre 2026") && vacio.includes('<option value="2027-01"') === false, "un mes que no existe vuelve al mes de hoy");
+  const otro = htmlEfectivo({ resumen: resumenEfectivo([{ id: "m", fecha: "2027-01-05", tipo: "ingreso", monto: 10, concepto: "x" }], []), mes: "2027-02", hoy: "2027-01-10" });
+  assert.ok(otro.includes("Enero 2027"));
+  const nada = htmlEfectivo({ resumen: resumenEfectivo([], []), mes: "todos", hoy: "2026-12-22" });
+  assert.ok(nada.includes("Saldo inicial"), "en todos los meses está el saldo inicial");
+  const futuro = htmlEfectivo({ resumen: resumenEfectivo([], []), mes: "2027-01", hoy: "2027-01-10" });
+  assert.ok(futuro.includes("No hay movimientos en Enero 2027."));
+  assert.ok(htmlEfectivo({ resumen: resumenEfectivo([], []), mes: "2026-12", hoy: "2026-12-22", estado: "sin-permiso" }).includes("falta actualizar las reglas"));
+  assert.ok(htmlEfectivo({ resumen: resumenEfectivo([], []), mes: "2026-12", hoy: "2026-12-22", estado: "cargando" }).includes('id="efectivo-saldo">…<'));
+});
+
+test("Efectivo: lo que escribe la gente se escapa", () => {
+  const resumen = resumenEfectivo([{ id: 'x"><b>', fecha: "2026-12-22", tipo: "egreso", monto: 1, concepto: MALO, por: MALO }], []);
+  const html = htmlEfectivo({ resumen, mes: "2026-12", hoy: "2026-12-22" });
+  assert.ok(!html.includes("<img") && !html.includes('onerror="alert') && !html.includes('"><b>'));
+  assert.ok(html.includes("&lt;img src=x"));
+  const form = htmlFormMovimiento({ movimiento: { id: "m", fecha: "2026-12-22", tipo: "egreso", monto: 1, concepto: MALO }, hoy: "2026-12-22" });
+  assert.ok(!form.includes("<img") && !form.includes('onerror="alert'));
+});
+
+test("formulario de movimiento de efectivo: nuevo (con el tipo elegido) y corregir (con Eliminar y el monto con puntos)", () => {
+  const nuevo = htmlFormMovimiento({ tipo: "egreso", hoy: "2026-12-22" });
+  assert.ok(nuevo.includes("Cargar egreso de efectivo") && nuevo.includes('<option value="egreso" selected>'));
+  assert.ok(nuevo.includes('value="2026-12-22"') && nuevo.includes('min="2026-12-21"') && nuevo.includes('max="2026-12-22"'));
+  assert.ok(!nuevo.includes('data-efe="eliminar"') && !nuevo.includes("data-mid"));
+  const ed = htmlFormMovimiento({ movimiento: { id: "m1", fecha: "2026-12-22", tipo: "ingreso", monto: 1234567.5, concepto: "Caja" }, hoy: "2026-12-22" });
+  assert.ok(ed.includes("Corregir movimiento") && ed.includes('data-efe="eliminar"') && ed.includes('data-mid="m1"'));
+  assert.ok(ed.includes('value="1.234.567,50"') && ed.includes("Se carga como $ 1.234.567,50"));
+  assert.equal(textoMovimientoCargado({ tipo: "egreso", monto: 2500 }), "Egreso de $ 2.500 guardado.");
+  assert.equal(textoMovimientoCargado({ tipo: "ingreso", monto: 2500.5 }), "Ingreso de $ 2.500,50 guardado.");
 });
 
 test("estado de la versión: los 4 casos, con lo publicado escapado", () => {

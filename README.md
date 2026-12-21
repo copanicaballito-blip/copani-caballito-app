@@ -72,9 +72,18 @@ Segunda solapa (abajo): sirve para decidir qué pagar sabiendo con cuánta plata
 
 1. **Pagos a mostrar:** arriba elegís el **plazo**, de **Hoy (0)** a **30 días** (por defecto **10 días**), con el selector o con los botones ‹ y › (un día más o menos). Se ven los pagos de ese plazo y el día siguiente vuelve a 10.
 2. **Totales:** el **total a pagar** hasta ese plazo, que es la suma de tres partes: **Total vencido** (lo que ya pasó su fecha), **Total al día** (lo que vence hoy) y **Total por vencer** (lo que vence desde mañana hasta el último día del plazo). Cada uno con su cantidad de gastos. Cuenta lo que falta pagar de cada gasto (si ya pagaste una parte, solo el resto).
-3. **Disponible:** cargás cuánto hay en **Mercado Pago, Mercado Pago Futuro, Galicia y Efectivo**. Lo ven todos los usuarios. Abajo se suma solo el **total disponible** y se calcula el **saldo** (si sobra) o el **faltante** (si no alcanza) contra el total a pagar del plazo elegido.
+3. **Disponible:** cargás cuánto hay en **Mercado Pago, Mercado Pago Futuro y Galicia**. Lo ven todos los usuarios. El **Efectivo** no se carga acá: es el efectivo disponible de la solapa **Efectivo** (con un botón **Ver** para ir a mirarlo). Abajo se suma solo el **total disponible** y se calcula el **saldo** (si sobra) o el **faltante** (si no alcanza) contra el total a pagar del plazo elegido.
 4. **¿Qué pagás?** La lista trae los gastos del plazo, en tres grupos: **Vencidos**, **Vencen hoy** y **Por vencer** (cada uno dice cuándo vence). Tildás los que vas a pagar, elegís **cuánto** (puede ser una parte) y **con qué** (de qué lugar sale). Ves al instante cuánto te queda en cada lugar; si uno se pasa, se marca en rojo y no deja registrar. **Sugerir qué pagar** arma una propuesta: paga primero lo más atrasado, con la forma de pago de cada gasto, hasta donde alcance. Si achicás el plazo, lo que habías tildado y queda afuera se saca (y te avisa).
-5. **Registrar pagos:** pide confirmación, anota cada pago con la fecha de hoy (también los de gastos que todavía no vencieron; un gasto que se paga completo pasa a *Pagado*) y, si lo dejás tildado, **descuenta lo pagado de lo disponible**.
+5. **Registrar pagos:** pide confirmación, anota cada pago con la fecha de hoy (también los de gastos que todavía no vencieron; un gasto que se paga completo pasa a *Pagado*) y, si lo dejás tildado, **descuenta lo pagado de lo disponible** (Mercado Pago, Mercado Pago Futuro y Galicia). Lo que se paga **con Efectivo** baja solo el efectivo disponible de la solapa Efectivo.
+
+## Efectivo
+
+Cuarta solapa (abajo): el control del **efectivo disponible**, en línea para todo el equipo.
+
+- **Efectivo disponible:** el número grande de arriba. Empezó en **$ 1.000.000 el 21/12/2026**. Es el mismo efectivo que usa **Disponibilidad y Pagos**. Si se pagó más efectivo del que había, dice **Faltante de efectivo** en rojo (no bloquea nada).
+- **+ Ingreso / − Egreso:** cargás el movimiento con **fecha, monto y concepto** (por ejemplo “Caja del sábado”, “Retiro del banco”, “Cadete”). Los que cargaste a mano se pueden **corregir o eliminar** con **Editar**; el efectivo se recalcula solo.
+- **Pagos en efectivo:** no hace falta cargarlos dos veces. Cuando un gasto o un remito se paga **en efectivo**, descuenta solo: al elegir **Cómo se pagó = Efectivo** en un pago, al pagar con **Efectivo** en el planificador de Disponibilidad y Pagos, en el pago de **Deuda Copani** en efectivo, o al marcar **Pagado** un gasto cuya forma de pago es Efectivo. Si después quitás ese pago, el efectivo vuelve. Un gasto **A pagar** con forma Efectivo descuenta recién cuando se paga. Cuentan los pagos desde el **21/12/2026**.
+- **Mes:** el selector muestra los **ingresos y egresos del mes** (los pagos en efectivo figuran como egresos) y la lista de ese mes con lo que quedó después de cada movimiento.
 
 ## Deuda Copani
 
