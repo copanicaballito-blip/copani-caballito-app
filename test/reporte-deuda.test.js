@@ -144,3 +144,16 @@ test("fecha de emisión y nombre del archivo", () => {
   assert.equal(fechaHoraEmision(new Date(2026, 0, 5, 12, 0)), "05/01/2026 12:00 p. m.");
   assert.equal(nombreArchivoReporteDeuda(new Date(2026, 10, 30, 16, 53)), "Reporte_remitos_Copani_30-11-2026.pdf");
 });
+
+test("el reporte muestra una devolución de mercadería sin sumarla como plata pagada, y lo imputado a la deuda", () => {
+  orden = 0;
+  const g = remito("y", "500", "2026-11-20", 300000, [{ fecha: "2026-11-21", monto: 100000, forma: "transferencia" }]);
+  const dev = agregarPago(g, { fecha: "2026-11-22", monto: 435000, tipo: "devolucion", destino: "deuda", nota: "Devuelto" });
+  const t = textos(crearReporteDeudaPdf({ deuda: DEUDA, detalles: remitosDe([dev]), ahora: AHORA }));
+  assert.ok(t.includes("$ 37.477.714,47"), "la deuda baja 435.000");
+  assert.ok(t.includes("Devolución") && t.includes("Devuelto · Imputado a la deuda"));
+  assert.ok(t.includes("1 pago y 1 devolución"), "el total aclara que hay una devolución");
+  assert.ok(t.includes("100.000,00") && t.includes("435.000,00"));
+  assert.ok(!t.includes("535.000,00"), "la devolución no se suma al total pagado");
+  assert.ok(t.includes("$ 200.000,00"), "el remito sigue con su saldo");
+});

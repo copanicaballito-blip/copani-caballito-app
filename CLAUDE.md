@@ -33,7 +33,8 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   se pagan y con qué lugar, y registrar los pagos.
 - Solapa "Deuda Copani": seguimiento de la deuda con el proveedor principal "Cabaña San Ignacio" (alias Copani): deuda congelada
   (monto + fecha, editable), remitos (Nro./fecha/importe/vencimiento) que también son gastos con vencimiento a 7 días por defecto (editable, para otros acuerdos) y estado "A pagar", pagos
-  que se reparten en cascada entre los remitos (del más antiguo al más reciente; el remanente baja la deuda y se anota en el remito más nuevo), detalle de remitos (Pagado verde / Pendiente naranja) y
+  que se reparten en cascada entre los remitos (del más antiguo al más reciente; el remanente baja la deuda y se anota en el remito más nuevo) o se imputan directo a la deuda;
+  cada carga es un PAGO o una DEVOLUCIÓN DE MERCADERÍA, y los pagos se pueden editar y eliminar desde "Detalle de pagos", detalle de remitos (Pagado verde / Pendiente naranja) y
   reporte PDF ("Extraer reporte"). La lista de remitos tiene botones de filtro (Pendientes = A pagar + Vencidos, que es lo que se ve al abrir; A pagar; Vencidos; Pagados; Todos)
   además del buscador. En la solapa Gastos los remitos de una misma fecha se ven como UN solo gasto, "Remitos Copani - fecha", que es la suma de
   todos. "Detalle de pagos" (botón en Gastos y en Deuda Copani): cada pago realizado con fecha, monto, forma de pago y destino. Configuración → "Contacto Copani" (nombre + WhatsApp) y botón "Enviar a Contacto Copani": comparte el PDF por WhatsApp con el mensaje "Hola {nombre} te paso el
@@ -151,6 +152,30 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   en un lector de PDF de celular. Descarga: igual que el Excel (`entregarArchivo`: Compartir en iPhone, descarga normal en el resto).
   (10) QUEDÓ FUERA (no se pidió): historial de cambios de la deuda, pagos a la deuda sin remito (se resuelve con "Cargar deuda"), forma de pago en el reporte de
   Disponibilidad y Pagos, y Excel de remitos. El selector "Cómo se pagó" arranca en "Sin definir" (no se supone Transferencia).
+  (16) PAGO O DEVOLUCIÓN, E IMPUTACIÓN A REMITOS O A LA DEUDA; EDITAR Y ELIMINAR UN PAGO (versión 1.10.0; `repartirPago`/`validarPagoDeuda` con `tipo` y `destino`, `claveDePagoRemito`,
+  `pagoDeRemitos`, `remitosSinPago`, `editarPagoDeRemitos`, `eliminarPagoDeRemitos` en `logica.js`, sección "Editar y eliminar un pago de remitos"; `htmlFormPago`, `htmlVistaPago`,
+  `textoPagoCargado` en `vista-deuda.js`; botones en `vista-pagos.js`; `guardarPagoDeuda`/`guardarPagoEditado`/`eliminarPagoDeuda` en `app.js`; tests en `test/devolucion.test.js`).
+  PEDIDO (22/12/2026): "ayer cargué en Deuda Copani una devolución de $ 435.000. Quedó imputada al pago de remitos y en realidad debería reducir deuda mientras que los remitos por vencer el
+  31/12 tienen que quedar pendientes de pago. No tengo forma de editar este error. Además, cuando se carga un pago, debería poder elegirse si es pago o devolución de mercadería, y elegirse si se
+  imputa a remitos por vencer o a la deuda." MODELO (no hace falta tocar las reglas: va DENTRO de cada elemento de `pagos`, que las reglas no validan): `tipo: "devolucion"` (ausente = pago) y
+  `destino: "deuda"` (ausente = remitos). (a) TIPO: una devolución de mercadería no es plata que salió: sin "Cómo se pagó" ni lugar (`fuente`), `esPagoEnEfectivo` da false (no toca el Efectivo),
+  `formaDelPago` la rotula "Devolución de mercadería", NO suma en "Total pagado" del Detalle de pagos (va en su propio cuadro "Devoluciones" y sí cuenta en "Bajó la deuda"), en el PDF figura como
+  "Devolución" y no suma en el total de la tabla ("1 pago y 1 devolución"), y NO deja el aviso push "Pago registrado" (`guardarPagoDeuda` solo llama a `registrarPago` si es un pago; un pago a la
+  deuda sí avisa). (b) IMPUTACIÓN: "A los remitos pendientes" es el reparto en cascada de siempre (el remanente baja la deuda); "A la deuda congelada" NO reparte: todo el monto baja la deuda y los
+  remitos quedan como están. Se guarda UNA parte con `destino: "deuda"` en el remito más nuevo (`destinoDelExcedente`, igual que el remanente); `totalPagos` la IGNORA (el pago del remito no baja su saldo ni lo
+  pasa a Pagado), `detalleRemito` la cuenta entera como excedente (por eso `resumenDeuda` baja la deuda sin tocar nada más) y `agruparRemitos` no la ve (el gasto unificado de Gastos no cambia).
+  (c) EDITAR / ELIMINAR (antes solo se podía "Quitar" una parte suelta de un remito, y un pago repartido tiene una parte en cada remito): un pago se identifica por su `pagoId` (o, en los anteriores a la
+  1.6.1, por fecha+forma+lugar+nota+tipo+destino: es lo que el detalle ya juntaba) = `claveDePagoRemito`. "Editar" saca TODAS las partes del pago (`remitosSinPago`; un remito que había quedado
+  Pagado solo por ese pago vuelve a "A pagar") y lo vuelve a repartir con los datos nuevos (monto, fecha, tipo, imputación, forma, nota; con la vista previa calculada sobre los remitos SIN ese pago),
+  conservando el `pagoId` (a los viejos se les da uno) y la `fuente` del planificador; se guarda todo junto o nada (`guardarVarios`) y NO deja avisos de pago nuevos (corregir no es pagar de nuevo). "Eliminar"
+  (con confirmación) saca todas las partes. Los botones están en "Detalle de pagos" de Deuda Copani (no en el de Gastos) y "Editar" también en el detalle de cada remito ("Quitar" sigue sacando una sola
+  parte). No se editan los pagos anotados al marcar "Pagado" a mano (`manual`): se corrigen en Gastos. Los pagos viejos que se juntaron por coincidir se editan juntos (el cuadro lo avisa). "Empezar por" no
+  se recuerda al editar (vuelve a Automático). (d) LIMITACIÓN QUE QUEDA A LA VISTA: lo imputado a la deuda figura en el remito más nuevo; si ese remito se ELIMINA, esa baja de la deuda se pierde (ya pasaba con
+  los excedentes); ahora el cuadro de confirmación de "Eliminar remito" lo avisa ("$ X que figuran en este remito y bajaron la deuda dejarán de contar"). (e) TAMBIÉN: texto del aviso al cargar un pago
+  corregido ("cargado a el remito" → "al remito"); el recuadro de arriba dice "Pagos de más, o imputados a la deuda".
+  CÓMO SE CORRIGE EL CASO DEL DUEÑO: Deuda Copani → "Detalle de pagos" → en el pago de $ 435.000 tocar "Editar" → Tipo "Devolución de mercadería" y Se imputa "A la deuda congelada" → "Guardar cambios".
+  Probado con Firebase simulado en Chromium reproduciendo ese caso (`probar-v22`: cargar el pago mal imputado, corregirlo, remitos otra vez pendientes, deuda −435.000, sin avisos nuevos, efectivo intacto,
+  eliminar, pagos sin `pagoId`); NO probado con Firebase real ni en un celular.
   (15) VENCIMIENTO EDITABLE DE CADA REMITO (versión 1.7.0; `crearRemito`/`editarRemito`/`validarRemito` con `vence`, `textoPlazoRemito`; formulario en `vista-deuda.js`, `ajustarVencimiento` en
   `app.js`): pedido del dueño: "Cuando cargo remitos en Deuda Copani necesito poder editar el vencimiento. Está bien que por default sea 7 días pero hay cosas que tienen otro acuerdo".
   "Cargar remito" y "Editar remito" tienen un campo "Vencimiento" (fecha). POR DEFECTO es la fecha del remito + 7 días (`DIAS_VENCIMIENTO_REMITO`) y se MUEVE con la fecha del remito mientras no se
@@ -451,7 +476,7 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   los dibuja y atiende los toques). Sin DOM: se prueban en Node (`test/vistas.test.js`).
 - `docs/app.js`, `docs/index.html`, `docs/estilos.css`: pantallas.
 - `firebase/firestore.rules`: reglas (se publican a mano; con emails de ejemplo).
-- `test/logica.test.js`, `test/disponibilidad.test.js`, `test/vistas.test.js`, `test/actualizacion.test.js`, `test/version.test.js` y otros: tests con el runner de Node (`npm test`, Node 22, sin dependencias).
+- `test/logica.test.js`, `test/disponibilidad.test.js`, `test/devolucion.test.js`, `test/vistas.test.js`, `test/actualizacion.test.js`, `test/version.test.js` y otros: tests con el runner de Node (`npm test`, Node 22, sin dependencias).
 
 ## Comandos
 - Tests: `npm ci --prefix automatizacion` (una vez) y `npm test`
@@ -483,6 +508,8 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   `autorizado()` con los emails reales NO se toca). Sin eso: aviso rojo y no se pueden cargar remitos (ni montos con centavos).
 - DEUDA COPANI, por confirmar con el dueño (decisiones mías, ver Decisiones → Deuda Copani): rubro "Productos" de los remitos, formas de "Cómo se pagó", que los
   excedentes cuenten desde la fecha de la deuda cargada (el orden del reparto —más antiguo primero, remanente en el más nuevo— ya lo corrigió el dueño). Probar con un celular real el PDF (Android e iPhone).
+- DEVOLUCIONES (1.10.0), por confirmar con el dueño (decisiones mías, ver Decisiones → Deuda Copani (16)): que una devolución no deje aviso push ni cuente como efectivo ni en "Total pagado"; que lo imputado a la
+  deuda figure en el remito más nuevo; que "Editar" vuelva a repartir desde cero (sin recordar "Empezar por"). Esta versión NO requiere republicar reglas.
 - Reglas de Firestore de la versión 1.1 (hay que republicarlas a mano): agregan `permitido()`/`porUid()` y las colecciones `disponibilidad` y `usuarios`.
   Se pega desde `function gastoValido(g) {` hasta el final (el bloque `autorizado()` con los emails reales NO se toca). Sin eso la app sigue andando
   pero: aviso rojo en "Disponibilidad y Pagos" (no guarda lo disponible) y no se ofrece cambiar el email.

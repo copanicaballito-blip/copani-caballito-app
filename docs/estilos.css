@@ -380,7 +380,8 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .cifras dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
 .remito-botones { display: flex; flex-wrap: wrap; gap: 6px; }
 .remito-botones button { flex: 1 1 auto; min-height: 42px; padding: 6px 12px; font-size: .92rem; }
-.remito-pagos li { align-items: start; }
+.remito-pagos li { align-items: start; grid-template-columns: 1fr auto; }
+.remito-pagos .pago-botones { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 6px; }
 .remito-pagos small { display: block; color: var(--suave); font-weight: 400; overflow-wrap: anywhere; }
 .remito-pagos small.verde { color: var(--pagado); font-weight: 600; }
 .deuda-totales { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; background: #fbf1e6; border: 1px solid var(--borde); border-radius: 12px; padding: 12px; margin-top: 12px; }
@@ -421,6 +422,9 @@ button.whatsapp { background: #1f7a4a; border-color: #1f7a4a; color: #fff; font-
 .pagos-lista small.verde { color: var(--pagado); font-weight: 600; }
 .dato.verde strong { color: var(--pagado); }
 .resumen.uno { grid-template-columns: 1fr; }
+.pagos-lista li.devolucion { border-left: 6px solid var(--a_pagar); }
+.pagos-lista .pago-acciones { display: flex; gap: 8px; justify-content: flex-end; margin-top: 2px; }
+.pagos-lista .pago-acciones button { min-height: 40px; padding: 4px 14px; font-size: .9rem; }
 .pagos-lista .aplicado { display: grid; gap: 4px; }
 .pagos-lista .aplicado .rotulo { font-size: .75rem; color: var(--suave); }
 .pagos-lista .aplicado ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }

@@ -55,7 +55,10 @@ export function crearReporteDeudaPdf({ deuda, detalles, ahora = new Date() }) {
   const resumen = resumenDeuda(deuda, detalles);
   const totales = resumenRemitos(detalles);
   const pagos = pagosDeRemitos(detalles);
-  const totalPagos = pagos.reduce((suma, p) => suma + p.monto, 0);
+  // Una devolución de mercadería figura en el detalle pero no es plata pagada: no suma en el total.
+  const devoluciones = pagos.filter((p) => p.tipo === "devolucion").length;
+  const totalPagos = pagos.filter((p) => p.tipo !== "devolucion").reduce((suma, p) => suma + p.monto, 0);
+  const cantidadPagos = pagos.length - devoluciones;
 
   let pagina = null;
   let y = 0;
@@ -78,7 +81,7 @@ export function crearReporteDeudaPdf({ deuda, detalles, ahora = new Date() }) {
       },
       {
         x: 238, rotulo: "EXCEDENTES APLICADOS", valor: formatoPesosCentavos(resumen.excedentes), colorValor: C.verde,
-        nota: "Pagos de más sobre remitos",
+        nota: "Pagos de más, o imputados a la deuda",
       },
       {
         x: 414, rotulo: "SALDO PENDIENTE REMITOS", valor: formatoPesosCentavos(totales.saldo), colorValor: C.texto,
@@ -193,11 +196,14 @@ export function crearReporteDeudaPdf({ deuda, detalles, ahora = new Date() }) {
     filas: pagos.map((p) => [
       p.nro,
       p.fecha ? formatoFecha(p.fecha) : "—",
-      p.forma ? etiquetaComoSePago(p.forma) : "—",
-      p.nota,
+      p.tipo === "devolucion" ? "Devolución" : p.forma ? etiquetaComoSePago(p.forma) : "—",
+      [p.nota, p.destino === "deuda" ? "Imputado a la deuda" : ""].filter(Boolean).join(" · "),
       { importe: p.monto },
     ]),
-    total: [`${pagos.length} ${pagos.length === 1 ? "pago" : "pagos"}`, "", "", "", { importe: totalPagos }],
+    total: [
+      `${cantidadPagos} ${cantidadPagos === 1 ? "pago" : "pagos"}${devoluciones ? ` y ${devoluciones} ${devoluciones === 1 ? "devolución" : "devoluciones"}` : ""}`,
+      "", "", "", { importe: totalPagos },
+    ],
     vacio: "Todavía no hay pagos cargados.",
   });
 

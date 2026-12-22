@@ -10,6 +10,7 @@ import {
   FUENTES, gastosAPagar, fuentePorDefecto, sugerirPlan, limpiarPlan, errorDelPlan, pagosDelPlan, DIAS_PLAZO_INICIAL, normalizarDias,
   disponibleDespuesDePagar, resumenPlan, parseDisponible, disponiblesDe, eventoDePago, montoAlMarcarPagado,
   esRemito, remitosDe, crearRemito, editarRemito, validarRemito, validarPagoDeuda, repartirPago, validarDeuda, etiquetaComoSePago,
+  pagoDeRemitos, remitosSinPago, editarPagoDeRemitos, eliminarPagoDeRemitos,
   formatoPesosCentavos, sumarDias, DIAS_VENCIMIENTO_REMITO, numeroConComa, agruparRemitos,
   normalizarWhatsApp, mensajeReporteCopani, enlaceWhatsApp, validarContacto,
   COMO_SE_PAGO, ETIQUETAS_COMO_SE_PAGO, etiquetaFuente, filasDePagos, marcarComoPagado, desmarcarPagado,
@@ -17,7 +18,7 @@ import {
 } from "./logica.js";
 import { htmlPagosRealizados } from "./vista-pagos.js";
 import {
-  htmlDeuda, htmlListaRemitos, htmlTotalesRemitos, htmlFormDeuda, htmlFormRemito, htmlFormPago, textoVistaMonto, htmlVistaPago, textoPlazoRemito,
+  htmlDeuda, htmlListaRemitos, htmlTotalesRemitos, htmlFormDeuda, htmlFormRemito, htmlFormPago, textoVistaMonto, htmlVistaPago, textoPlazoRemito, textoBotonPago, textoPagoCargado,
 } from "./vista-deuda.js";
 import { htmlDisponibilidad, htmlConfirmarPagos, partesVivas, conPuntos } from "./vista-disponibilidad.js";
 import { htmlEfectivo, htmlFormMovimiento, textoMovimientoCargado } from "./vista-efectivo.js";
@@ -871,6 +872,14 @@ function abrirHistorial(ambito) {
 
 dlgHistorial.addEventListener("click", (ev) => {
   if (ev.target.closest('[data-accion="cerrar-historial"]')) dlgHistorial.close();
+  const boton = ev.target.closest("[data-pago]"); // "Editar" / "Eliminar" un pago de remitos (solo en Deuda Copani)
+  if (!boton) return;
+  if (boton.dataset.pago === "editar") {
+    dlgHistorial.close();
+    abrirDeuda("pago-editar", boton.dataset.clave);
+  } else if (boton.dataset.pago === "eliminar") {
+    eliminarPagoDeuda(boton.dataset.clave);
+  }
 });
 dlgHistorial.addEventListener("change", (ev) => {
   if (ev.target.id !== "sel-mes-pagos") return;
@@ -1824,8 +1833,12 @@ function pintarListaRemitos() {
 }
 
 const remitoPorId = (id) => unicos.find((g) => g.id === id && esRemito(g));
+const detalleDe = (g) => remitosDe([g])[0];
 
-/** Abre el cuadro con el formulario que corresponda ("deuda", "remito" o "pago"). */
+/**
+ * Abre el cuadro con el formulario que corresponda ("deuda", "remito", "pago" o "pago-editar"). `id` es el remito (para "remito" y para elegir con
+ * cuál arrancar un "pago") o, en "pago-editar", la clave del pago que se corrige (`claveDePagoRemito`).
+ */
 function abrirDeuda(tipo, id = null) {
   const hoy = hoyISO();
   const detalles = remitosDe(unicos);
@@ -1836,20 +1849,34 @@ function abrirDeuda(tipo, id = null) {
     const g = id ? remitoPorId(id) : null;
     if (id && !g) return aviso("No se encontró ese remito. Puede que lo haya borrado otra persona.");
     html = htmlFormRemito({ detalle: g ? detalles.find((d) => d.id === g.id) : null, hoy });
+  } else if (tipo === "pago-editar") {
+    const pago = pagoDeRemitos(unicos, id);
+    if (!pago) return aviso("No se encontró ese pago. Puede que lo haya borrado otra persona.");
+    html = htmlFormPago({ detalles: remitosSinPago(unicos, id), hoy, pago }); // se vuelve a repartir sobre los remitos SIN ese pago
   } else {
     if (!detalles.length) return aviso("Primero cargá un remito.");
     html = htmlFormPago({ detalles, idSel: id, hoy });
   }
   $("#deuda-cuerpo").innerHTML = html;
   if (!dlgDeuda.open) dlgDeuda.showModal();
-  if (tipo === "pago") actualizarVistaPago();
+  if (tipo === "pago" || tipo === "pago-editar") actualizarVistaPago();
 }
 
-/** Lo que dice debajo del monto del pago: cómo se reparte entre los remitos y cuánto baja la deuda. */
+/**
+ * Lo que dice debajo del monto del pago: cómo se reparte entre los remitos y cuánto baja la deuda (o, si se imputa a la deuda, que los remitos
+ * quedan igual). También muestra u oculta "Empezar por" (solo si va a los remitos) y "Cómo se pagó" (solo si es un pago, no una devolución).
+ * Al editar un pago se calcula sobre los remitos SIN ese pago.
+ */
 function actualizarVistaPago() {
   const f = $("#form-pago-remito");
   if (!f) return;
-  $("#vista-pago").innerHTML = htmlVistaPago(remitosDe(unicos), parseMonto(f.monto.value), f.empezar.value || null);
+  const tipo = f.tipo.value;
+  const destino = f.destino.value;
+  const detalles = f.dataset.clave ? remitosSinPago(unicos, f.dataset.clave) : remitosDe(unicos);
+  $("#vista-pago").innerHTML = htmlVistaPago(detalles, parseMonto(f.monto.value), destino === "deuda" ? null : f.empezar.value || null, { tipo, destino });
+  $("#campo-empezar").hidden = destino === "deuda";
+  $("#campo-forma").hidden = tipo === "devolucion";
+  $("#btn-guardar-pago").textContent = textoBotonPago({ tipo, editando: Boolean(f.dataset.clave) });
 }
 
 contenido.addEventListener("click", (ev) => {
@@ -1871,6 +1898,7 @@ contenido.addEventListener("click", (ev) => {
     case "reporte": return descargarReporteDeuda(boton);
     case "enviar-reporte": return enviarReporteContacto(boton);
     case "detalle-pagos": return abrirHistorial("deuda");
+    case "editar-pago": return abrirDeuda("pago-editar", boton.dataset.clave);
     case "detalle":
       if (remitosAbiertos.has(id)) remitosAbiertos.delete(id);
       else remitosAbiertos.add(id);
@@ -1882,7 +1910,9 @@ contenido.addEventListener("click", (ev) => {
     }
     case "eliminar-remito": {
       const g = remitoPorId(id);
-      if (g && confirm(`¿Eliminar el remito ${g.remito}? También se borra de Gastos, con todos sus pagos. No se puede deshacer.`)) {
+      const baja = g ? detalleDe(g).excedente : 0; // lo que se anotó en este remito y bajó la deuda (pagos de más o imputados a la deuda)
+      const textoDeuda = baja > 0 ? ` Además, ${formatoPesosCentavos(baja)} que figuran en este remito y bajaron la deuda dejarán de contar (la deuda sube).` : "";
+      if (g && confirm(`¿Eliminar el remito ${g.remito}? También se borra de Gastos, con todos sus pagos.${textoDeuda} No se puede deshacer.`)) {
         remitosAbiertos.delete(id);
         datos.borrar(g.id).catch(falloAlGuardar);
       }
@@ -1935,7 +1965,7 @@ function ajustarVencimiento(campo) {
   $("#vista-vence").textContent = textoPlazoRemito(f.fecha.value, f.vence.value);
 }
 dlgDeuda.addEventListener("change", (ev) => {
-  if (ev.target.name === "empezar") actualizarVistaPago();
+  if (ev.target.form?.id === "form-pago-remito" && ["empezar", "tipo", "destino"].includes(ev.target.name)) actualizarVistaPago();
 });
 
 dlgDeuda.addEventListener("submit", (ev) => {
@@ -1982,9 +2012,13 @@ function guardarRemito(f) {
 }
 
 function guardarPagoDeuda(f) {
+  const clave = f.dataset.clave || null; // con clave se está EDITANDO un pago que ya existe
+  const tipo = f.tipo.value;
+  const destino = f.destino.value;
+  const pago = { monto: parseMonto(f.monto.value), fecha: f.fecha.value, forma: tipo === "devolucion" ? "" : f.forma.value, nota: f.nota.value, tipo, destino };
+  const empezarPor = destino === "deuda" ? null : f.empezar.value || null;
+  if (clave) return guardarPagoEditado(f, clave, pago, empezarPor);
   const detalles = remitosDe(unicos);
-  const empezarPor = f.empezar.value || null;
-  const pago = { monto: parseMonto(f.monto.value), fecha: f.fecha.value, forma: f.forma.value, nota: f.nota.value };
   const error = validarPagoDeuda(pago, detalles);
   if (error) {
     $("#error-pago-remito").textContent = error;
@@ -1992,13 +2026,40 @@ function guardarPagoDeuda(f) {
   }
   // Todo se calcula antes de guardar: al guardar, la pantalla se redibuja con los remitos ya cambiados.
   const r = repartirPago(detalles, { ...pago, pagoId: nuevoPagoId() }, empezarPor);
-  for (const p of r.partes) registrarPago(p.antes, p.parte, p.saldo, p.saldoAntes); // un aviso por remito tocado
+  // Una devolución de mercadería no es un pago: no deja aviso de "Pago registrado". Un pago deja un aviso por remito tocado.
+  if (tipo === "pago") for (const p of r.partes) registrarPago(p.antes, p.parte, p.saldo, p.saldoAntes);
   datos.guardarVarios(r.partes.map((p) => p.gasto)).catch(falloAlGuardar); // todos los remitos juntos, o ninguno
   dlgDeuda.close();
-  const nros = r.partes.map((p) => p.nro);
-  const cuales = nros.length > 1 ? `los remitos ${nros.slice(0, -1).join(", ")} y ${nros.at(-1)}` : `el remito ${nros[0]}`;
-  const sobra = r.excedente > 0 ? ` Sobraron ${formatoPesosCentavos(r.excedente)}: se descuentan de la deuda.` : "";
-  aviso(`Pago de ${formatoPesosCentavos(pago.monto)} cargado a ${cuales}.${sobra}`);
+  aviso(textoPagoCargado(pago, r));
+}
+
+/** Guarda los cambios de un pago ya cargado: se sacan todas sus partes y se vuelve a repartir (todo junto, o nada). No deja aviso de pago nuevo. */
+function guardarPagoEditado(f, clave, pago, empezarPor) {
+  if (!pagoDeRemitos(unicos, clave)) {
+    dlgDeuda.close();
+    return aviso("No se encontró ese pago. Puede que lo haya borrado otra persona.");
+  }
+  const r = editarPagoDeRemitos(unicos, clave, pago, { empezarPor, pagoId: f.dataset.pagoId || nuevoPagoId() });
+  if (r.error) {
+    $("#error-pago-remito").textContent = r.error;
+    return;
+  }
+  datos.guardarVarios(r.gastos).catch(falloAlGuardar);
+  dlgDeuda.close();
+  aviso(`${pago.tipo === "devolucion" ? "Devolución corregida" : "Pago corregido"}. ${textoPagoCargado(pago, r.reparto)}`);
+}
+
+/** Elimina un pago entero (todas sus partes en los remitos) después de confirmar. */
+function eliminarPagoDeuda(clave) {
+  const p = pagoDeRemitos(unicos, clave);
+  if (!p) return aviso("No se encontró ese pago. Puede que lo haya borrado otra persona.");
+  const que = p.tipo === "devolucion" ? "la devolución" : "el pago";
+  const efecto = p.destino === "deuda"
+    ? "La deuda vuelve a subir ese monto; los remitos no cambian."
+    : `Los remitos ${p.remitos.join(", ")} vuelven a tener el saldo de antes del pago (y la deuda, si el pago la había bajado, vuelve a subir).`;
+  if (!confirm(`¿Eliminar ${que} del ${formatoFecha(p.fecha)} de ${formatoPesosCentavos(p.monto)}? ${efecto} No se puede deshacer.`)) return;
+  datos.guardarVarios(eliminarPagoDeRemitos(unicos, clave)).catch(falloAlGuardar);
+  aviso(`${p.tipo === "devolucion" ? "Devolución eliminada" : "Pago eliminado"}.`);
 }
 
 /** "Extraer reporte": arma el PDF con lo que hay en este momento (deuda, remitos y pagos) y lo descarga o lo comparte. */

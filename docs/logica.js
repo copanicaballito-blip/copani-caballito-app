@@ -96,9 +96,12 @@ export function numeroConComa(n, { siempreDecimales = false } = {}) {
 
 // ---- Pagos y saldo -------------------------------------------------------------------------
 
-/** Suma de los pagos parciales registrados. */
+/**
+ * Suma de los pagos parciales registrados. Un pago de un remito que se imputó a la DEUDA congelada (`destino: "deuda"`, ver "Deuda
+ * Copani") no baja el saldo del remito: baja la deuda, así que no entra en esta suma.
+ */
 export function totalPagos(gasto) {
-  return aCentavos((gasto.pagos ?? []).reduce((suma, p) => suma + p.monto, 0));
+  return aCentavos((gasto.pagos ?? []).reduce((suma, p) => suma + (p.destino === "deuda" ? 0 : p.monto), 0));
 }
 
 export function estaPagado(gasto) {
@@ -136,6 +139,8 @@ export function agregarPago(gasto, pago) {
   if (pago.fuente) nuevoPago.fuente = pago.fuente; // de qué lugar salió la plata (planificador): "mp", "galicia"…
   if (pago.pagoId) nuevoPago.pagoId = pago.pagoId; // el mismo en todas las partes de UN pago repartido entre varios remitos
   if (pago.nota) nuevoPago.nota = pago.nota;
+  if (pago.tipo === "devolucion") nuevoPago.tipo = "devolucion"; // devolución de mercadería (no es plata que salió)
+  if (pago.destino === "deuda") nuevoPago.destino = "deuda"; // se imputó a la deuda congelada y no al saldo del remito
   const nuevo = { ...gasto, pagos: [...(gasto.pagos ?? []), nuevoPago] };
   if (gasto.monto > 0 && totalPagos(nuevo) >= gasto.monto) nuevo.estado = "pagado";
   return nuevo;
@@ -937,7 +942,8 @@ function porAntiguedad(a, b) {
 
 /**
  * Todo lo que se muestra de un remito: importe, lo pagado, el excedente, el saldo y cada pago con su parte de excedente.
- * Los pagos se recorren por fecha: cada uno completa lo que faltaba del remito y lo que sobra es excedente. Un remito que se
+ * Los pagos se recorren por fecha: cada uno completa lo que faltaba del remito y lo que sobra es excedente (si se imputó a la deuda, todo
+ * es excedente y no toca el remito). Un remito que se
  * marcó "Pagado" a mano sin pagos cuenta como pagado en su totalidad ("manual"): ese monto no tiene fecha ni forma.
  */
 export function detalleRemito(gasto) {
@@ -947,6 +953,7 @@ export function detalleRemito(gasto) {
     .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.indice - b.indice);
   let acumulado = manual;
   const pagos = ordenados.map((p) => {
+    if (p.destino === "deuda") return { ...p, excedente: aCentavos(p.monto) }; // imputado a la deuda: todo es excedente y el remito no cambia
     const falta = Math.max(0, aCentavos(gasto.monto - acumulado));
     acumulado = aCentavos(acumulado + p.monto);
     return { ...p, excedente: aCentavos(p.monto - Math.min(p.monto, falta)) };
@@ -996,8 +1003,8 @@ export function resumenRemitos(detalles) {
 export function pagosDeRemitos(detalles) {
   const filas = [];
   for (const d of detalles) {
-    if (d.manual > 0) filas.push({ nro: d.nro, fecha: "", forma: "", nota: "Marcado como pagado", monto: d.manual, excedente: 0, manual: true });
-    for (const p of d.pagos) filas.push({ nro: d.nro, fecha: p.fecha, forma: p.forma ?? "", nota: p.nota ?? "", monto: p.monto, excedente: p.excedente, manual: false });
+    if (d.manual > 0) filas.push({ nro: d.nro, fecha: "", forma: "", nota: "Marcado como pagado", monto: d.manual, excedente: 0, manual: true, tipo: "pago", destino: "remitos" });
+    for (const p of d.pagos) filas.push({ nro: d.nro, fecha: p.fecha, forma: p.forma ?? "", nota: p.nota ?? "", monto: p.monto, excedente: p.excedente, manual: false, tipo: p.tipo === "devolucion" ? "devolucion" : "pago", destino: p.destino === "deuda" ? "deuda" : "remitos" });
   }
   return filas;
 }
@@ -1064,9 +1071,21 @@ function destinoDelExcedente(detalles) {
   return [...detalles].sort(porAntiguedad).reverse().find((d) => d.manual === 0) ?? null;
 }
 
+/**
+ * Qué es lo que se carga en "Cargar pago" (versión 1.10.0): un PAGO (plata que salió) o una DEVOLUCIÓN DE MERCADERÍA (no mueve plata: no
+ * cuenta como efectivo ni como "pagado"), y A QUÉ SE IMPUTA: a los remitos pendientes (se reparte del más antiguo al más nuevo y lo que
+ * sobra baja la deuda) o directamente a la deuda congelada (los remitos quedan como están). Se guardan dentro de cada pago (`tipo`, `destino`).
+ */
+export const TIPOS_PAGO_DEUDA = ["pago", "devolucion"];
+export const ETIQUETAS_TIPO_PAGO = { pago: "Pago", devolucion: "Devolución de mercadería" };
+export const DESTINOS_PAGO_DEUDA = ["remitos", "deuda"];
+export const ETIQUETAS_DESTINO_PAGO = { remitos: "A los remitos pendientes", deuda: "A la deuda congelada" };
+
 /** Mensaje de error en español si el pago no se puede cargar, o null. `detalles` son los remitos (remitosDe). */
-export function validarPagoDeuda({ monto, fecha, forma, nota }, detalles) {
+export function validarPagoDeuda({ monto, fecha, forma, nota, tipo = "pago", destino = "remitos" }, detalles) {
   if (!detalles.length) return "Primero cargá un remito.";
+  if (!TIPOS_PAGO_DEUDA.includes(tipo)) return "Elegí si es un pago o una devolución de mercadería.";
+  if (!DESTINOS_PAGO_DEUDA.includes(destino)) return "Elegí si se imputa a los remitos o a la deuda.";
   if (!esMonto(monto) || monto <= 0) return "Escribí el monto del pago, por ejemplo 98640 o 98640,50.";
   if (!fechaValida(fecha)) return "Elegí la fecha del pago.";
   if (forma && !COMO_SE_PAGO.includes(forma)) return "Elegí cómo se pagó.";
@@ -1082,32 +1101,40 @@ export function validarPagoDeuda({ monto, fecha, forma, nota }, detalles) {
  * y lo que sobra de un remito pasa al siguiente, hasta que no quede ninguno con saldo. Recién el remanente baja la deuda
  * congelada: se anota como excedente del remito MÁS NUEVO (si ya estaba cubierto por este pago, se suma a su parte; si estaba
  * pagado, recibe una parte aparte). Así los remitos más antiguos quedan saldados y el remanente figura en el más nuevo.
+ * Con `destino: "deuda"` NO se reparte: todo el monto baja la deuda congelada (se anota en el remito más nuevo, marcado `destino: "deuda"`)
+ * y los remitos quedan como están. Con `tipo: "devolucion"` el pago es una devolución de mercadería (sin forma de pago ni lugar).
  * Cada parte lleva el remito con su pago ya agregado (con `forma` y `nota`), cuánto se aplicó, el excedente y el saldo antes y después.
- * `detalles` son los remitos (remitosDe) y `pago` es { monto, fecha, forma?, nota? } (ya validado con validarPagoDeuda).
+ * `detalles` son los remitos (remitosDe) y `pago` es { monto, fecha, forma?, nota?, tipo?, destino? } (ya validado con validarPagoDeuda).
  */
-export function repartirPago(detalles, { monto, fecha, forma, nota, fuente, pagoId }, empezarPor = null) {
+export function repartirPago(detalles, { monto, fecha, forma, nota, fuente, pagoId, tipo, destino }, empezarPor = null) {
+  const aLaDeuda = destino === "deuda";
+  const devolucion = tipo === "devolucion";
   let resto = monto;
   const partes = [];
-  for (const d of ordenDePago(detalles, empezarPor)) {
-    if (resto <= 0) break;
-    const aplicado = Math.min(resto, d.saldo);
-    partes.push({ detalle: d, parte: aplicado, aplicado, excedente: 0 });
-    resto = aCentavos(resto - aplicado);
+  if (!aLaDeuda) {
+    for (const d of ordenDePago(detalles, empezarPor)) {
+      if (resto <= 0) break;
+      const aplicado = Math.min(resto, d.saldo);
+      partes.push({ detalle: d, parte: aplicado, aplicado, excedente: 0 });
+      resto = aCentavos(resto - aplicado);
+    }
   }
   if (resto > 0) {
-    const destino = destinoDelExcedente(detalles);
-    const ya = destino && partes.find((p) => p.detalle.id === destino.id);
+    const masNuevo = destinoDelExcedente(detalles);
+    const ya = masNuevo && partes.find((p) => p.detalle.id === masNuevo.id);
     if (ya) {
       ya.excedente = aCentavos(ya.excedente + resto);
       ya.parte = aCentavos(ya.parte + resto);
-    } else if (destino) {
-      partes.push({ detalle: destino, parte: resto, aplicado: 0, excedente: resto });
+    } else if (masNuevo) {
+      partes.push({ detalle: masNuevo, parte: resto, aplicado: 0, excedente: resto });
     }
   }
   const pago = { fecha };
-  if (forma) pago.forma = forma;
-  if (fuente) pago.fuente = fuente;
+  if (devolucion) pago.tipo = "devolucion";
+  else if (forma) pago.forma = forma;
+  if (fuente && !devolucion) pago.fuente = fuente;
   if (pagoId) pago.pagoId = pagoId;
+  if (aLaDeuda) pago.destino = "deuda";
   if (String(nota ?? "").trim()) pago.nota = String(nota).trim();
   const final = partes.map((p) => {
     const despues = agregarPago(p.detalle.gasto, { ...pago, monto: p.parte });
@@ -1121,6 +1148,89 @@ export function repartirPago(detalles, { monto, fecha, forma, nota, fuente, pago
     aplicado: aCentavos(final.reduce((suma, p) => suma + p.aplicado, 0)),
     excedente: aCentavos(final.reduce((suma, p) => suma + p.excedente, 0)),
   };
+}
+
+// ---- Editar y eliminar un pago de remitos (versión 1.10.0) ------------------------------------
+// Un pago que se repartió entre varios remitos está guardado como una PARTE en cada remito. Para corregirlo se sacan todas sus partes y se
+// vuelve a repartir con los datos nuevos (otro monto, fecha, tipo o imputación), todo junto o nada. Las partes se reconocen por su `pagoId`
+// (pagos desde la 1.6.1) o, en los anteriores, por coincidir fecha, forma, lugar y nota (los mismos que el detalle junta como un solo pago).
+
+/** La clave que identifica a "un pago" entre las partes guardadas en los remitos. */
+export function claveDePagoRemito(p) {
+  if (p?.pagoId) return `id:${p.pagoId}`;
+  return `h:${p?.fecha}|${p?.forma ?? ""}|${p?.fuente ?? ""}|${p?.nota ?? ""}|${p?.tipo ?? ""}|${p?.destino ?? ""}|${p?.manual ? "m" : ""}`;
+}
+
+/** Todas las partes de un pago en los remitos de `gastos`: [{ gasto, pago, indice }]. */
+function partesDePago(gastos, clave) {
+  const partes = [];
+  for (const g of gastos) {
+    if (!esRemito(g)) continue;
+    (g.pagos ?? []).forEach((pago, indice) => {
+      if (claveDePagoRemito(pago) === clave) partes.push({ gasto: g, pago, indice });
+    });
+  }
+  return partes;
+}
+
+/**
+ * El pago entero (suma de sus partes) tal como se cargó, para llenar el formulario de edición; null si ya no existe.
+ * { clave, pagoId, fecha, monto, tipo, destino, forma, fuente, nota, remitos, juntados }
+ */
+export function pagoDeRemitos(gastos, clave) {
+  const partes = partesDePago(gastos, clave);
+  if (!partes.length) return null;
+  const primero = partes[0].pago;
+  return {
+    clave,
+    pagoId: primero.pagoId ?? null,
+    fecha: primero.fecha,
+    monto: aCentavos(partes.reduce((suma, x) => suma + x.pago.monto, 0)),
+    tipo: primero.tipo === "devolucion" ? "devolucion" : "pago",
+    destino: partes.some((x) => x.pago.destino === "deuda") ? "deuda" : "remitos",
+    forma: primero.forma ?? "",
+    fuente: primero.fuente ?? "",
+    nota: primero.nota ?? "",
+    remitos: [...new Set(partes.map((x) => x.gasto.remito))],
+    juntados: !primero.pagoId && partes.length > 1,
+  };
+}
+
+/** Los remitos sin las partes de ese pago, como un Map id → remito (solo los que cambian; los pagados solo por ese pago vuelven a "A pagar"). */
+function sinElPago(gastos, clave) {
+  const cambiados = new Map();
+  const partes = partesDePago(gastos, clave).sort((a, b) => b.indice - a.indice); // de atrás para adelante: los índices siguen valiendo
+  for (const { gasto, indice } of partes) cambiados.set(gasto.id, quitarPago(cambiados.get(gasto.id) ?? gasto, indice));
+  return cambiados;
+}
+
+/** Los remitos (con su detalle) como quedarían sin ese pago: sobre ellos se calcula el reparto al editarlo. */
+export function remitosSinPago(gastos, clave) {
+  const sin = sinElPago(gastos, clave);
+  return remitosDe(gastos.map((g) => sin.get(g.id) ?? g));
+}
+
+/** Eliminar un pago: los remitos que cambian (con todas sus partes del pago ya sacadas). */
+export function eliminarPagoDeRemitos(gastos, clave) {
+  return [...sinElPago(gastos, clave).values()];
+}
+
+/**
+ * Editar un pago: saca todas sus partes y lo vuelve a repartir con `nuevo` ({ monto, fecha, forma, nota, tipo, destino }). Conserva su
+ * `pagoId` (o usa `pagoId` si era un pago anterior a la 1.6.1) y el lugar del planificador (`fuente`). Devuelve { error } o
+ * { gastos (todos los remitos que hay que guardar), reparto (lo que devuelve repartirPago), anterior (el pago antes de editarlo) }.
+ */
+export function editarPagoDeRemitos(gastos, clave, nuevo, { empezarPor = null, pagoId = null } = {}) {
+  const anterior = pagoDeRemitos(gastos, clave);
+  if (!anterior) return { error: "No se encontró ese pago. Puede que lo haya borrado otra persona." };
+  const sin = sinElPago(gastos, clave);
+  const detalles = remitosDe(gastos.map((g) => sin.get(g.id) ?? g));
+  const error = validarPagoDeuda(nuevo, detalles);
+  if (error) return { error };
+  const reparto = repartirPago(detalles, { ...nuevo, fuente: anterior.fuente || undefined, pagoId: anterior.pagoId ?? pagoId ?? undefined }, empezarPor);
+  const aGuardar = new Map(sin);
+  for (const p of reparto.partes) aGuardar.set(p.id, p.gasto);
+  return { error: null, gastos: [...aGuardar.values()], reparto, anterior };
 }
 
 /** Mensaje de error en español si la deuda a cargar no sirve, o null. */
@@ -1270,6 +1380,7 @@ export function validarContacto({ nombre, whapp }) {
  * aclarando que es la prevista). Vacío si no se sabe.
  */
 export function formaDelPago(pago, gasto) {
+  if (pago?.tipo === "devolucion") return ETIQUETAS_TIPO_PAGO.devolucion;
   const elegida = etiquetaComoSePago(pago?.forma);
   if (elegida) return elegida;
   if (pago?.fuente && ETIQUETAS_FUENTE[pago.fuente]) return ETIQUETAS_FUENTE[pago.fuente];
@@ -1281,7 +1392,9 @@ const NOTA_MARCADO = "Marcado como pagado";
 
 /**
  * Los PAGOS de una lista de gastos (uno por pago real, no uno por remito), el más reciente primero. Cada fila: { fecha, monto, forma, nota,
- * destinos, aDeuda, manual, fechaEstimada, tipo, juntados, efectivo }. `efectivo`: el pago salió del efectivo (ver "Efectivo" más abajo).
+ * destinos, aDeuda, manual, fechaEstimada, tipo, juntados, efectivo, devolucion, clave, editable }. `efectivo`: el pago salió del efectivo (ver "Efectivo"
+ *    más abajo). `devolucion`: es una devolución de mercadería (no es plata que salió: no cuenta como efectivo ni en "Total pagado"). `clave`
+ *    identifica un pago de remitos para editarlo o eliminarlo (`claveDePagoRemito`); `editable` es true en los pagos de remitos cargados a mano.
  *  - Un gasto marcado "Pagado" desde la versión 1.8.1 guarda un pago con la fecha del día (`manual: true`). Los marcados ANTES no guardaron
  *    nada: figuran igual, por lo que faltaba, con la fecha de VENCIMIENTO del gasto como aproximación (`fechaEstimada: true`), así entran en el
  *    mes y el total del detalle. Solo si el gasto no tuviera fecha de vencimiento la fila queda sin fecha (""), al final.
@@ -1305,16 +1418,16 @@ export function filasDePagos(gastos, { soloRemitos = false } = {}) {
   for (const g of gastos) {
     if (esRemito(g)) {
       const d = detalleRemito(g);
-      if (d.manual > 0) filas.push({ fecha: g.fechaPago ?? "", monto: d.manual, forma: formaDelPago({}, g), nota: NOTA_MARCADO, destinos: [{ etiqueta: g.descripcion, monto: d.manual }], aDeuda: 0, manual: true, fechaEstimada: Boolean(g.fechaPago), tipo: "remito", juntados: false, efectivo: esPagoEnEfectivo({}, g) });
+      if (d.manual > 0) filas.push({ fecha: g.fechaPago ?? "", monto: d.manual, forma: formaDelPago({}, g), nota: NOTA_MARCADO, destinos: [{ etiqueta: g.descripcion, monto: d.manual }], aDeuda: 0, manual: true, fechaEstimada: Boolean(g.fechaPago), tipo: "remito", juntados: false, efectivo: esPagoEnEfectivo({}, g), devolucion: false, clave: null, editable: false });
       for (const p of d.pagos) {
-        const clave = p.pagoId ? `id:${p.pagoId}` : `h:${p.fecha}|${p.forma ?? ""}|${p.fuente ?? ""}|${p.nota ?? ""}`;
+        const clave = claveDePagoRemito(p);
         let fila = porClave.get(clave);
         if (fila) {
           fila.monto = aCentavos(fila.monto + p.monto);
           fila.aDeuda = aCentavos(fila.aDeuda + p.excedente);
           if (!p.pagoId) fila.juntados = true;
         } else {
-          fila = { fecha: p.fecha, monto: aCentavos(p.monto), forma: formaDelPago(p, g), nota: p.nota ?? "", destinos: [], aDeuda: aCentavos(p.excedente), manual: false, fechaEstimada: false, tipo: "remito", juntados: false, efectivo: esPagoEnEfectivo(p, g) };
+          fila = { fecha: p.fecha, monto: aCentavos(p.monto), forma: formaDelPago(p, g), nota: p.nota ?? "", destinos: [], aDeuda: aCentavos(p.excedente), manual: false, fechaEstimada: false, tipo: "remito", juntados: false, efectivo: esPagoEnEfectivo(p, g), devolucion: p.tipo === "devolucion", clave, editable: !p.manual };
           porClave.set(clave, fila);
           filas.push(fila);
         }
@@ -1322,10 +1435,10 @@ export function filasDePagos(gastos, { soloRemitos = false } = {}) {
       }
     } else if (!soloRemitos && !g.agrupado) {
       for (const p of g.pagos ?? []) {
-        filas.push({ fecha: p.fecha, monto: p.monto, forma: formaDelPago(p, g), nota: p.nota ?? (p.manual ? NOTA_MARCADO : ""), destinos: [{ etiqueta: g.descripcion, monto: p.monto }], aDeuda: 0, manual: Boolean(p.manual), fechaEstimada: false, tipo: "gasto", juntados: false, efectivo: esPagoEnEfectivo(p, g) });
+        filas.push({ fecha: p.fecha, monto: p.monto, forma: formaDelPago(p, g), nota: p.nota ?? (p.manual ? NOTA_MARCADO : ""), destinos: [{ etiqueta: g.descripcion, monto: p.monto }], aDeuda: 0, manual: Boolean(p.manual), fechaEstimada: false, tipo: "gasto", juntados: false, efectivo: esPagoEnEfectivo(p, g), devolucion: false, clave: null, editable: false });
       }
       const faltaba = aCentavos(g.monto - totalPagos(g));
-      if (estaPagado(g) && faltaba > 0) filas.push({ fecha: g.fechaPago ?? "", monto: faltaba, forma: formaDelPago({}, g), nota: NOTA_MARCADO, destinos: [{ etiqueta: g.descripcion, monto: faltaba }], aDeuda: 0, manual: true, fechaEstimada: Boolean(g.fechaPago), tipo: "gasto", juntados: false, efectivo: esPagoEnEfectivo({}, g) });
+      if (estaPagado(g) && faltaba > 0) filas.push({ fecha: g.fechaPago ?? "", monto: faltaba, forma: formaDelPago({}, g), nota: NOTA_MARCADO, destinos: [{ etiqueta: g.descripcion, monto: faltaba }], aDeuda: 0, manual: true, fechaEstimada: Boolean(g.fechaPago), tipo: "gasto", juntados: false, efectivo: esPagoEnEfectivo({}, g), devolucion: false, clave: null, editable: false });
     }
   }
   return filas
@@ -1344,12 +1457,19 @@ export function pagosDelMes(filas, mes) {
   return mes === "todos" ? filas : filas.filter((f) => f.fecha && mesDe(f.fecha) === mes);
 }
 
-/** Cuántos pagos hay, cuánto suman y cuánto de eso bajó la deuda congelada. */
+/**
+ * Cuántos pagos hay, cuánto suman y cuánto de eso bajó la deuda congelada. Las devoluciones de mercadería no son plata pagada: van aparte
+ * (`devoluciones` = cuántas, `totalDevoluciones` = cuánto) y no entran en `cantidad` ni en `total`; lo que bajó la deuda (`aDeuda`) sí las incluye.
+ */
 export function totalesDePagos(filas) {
+  const pagos = filas.filter((f) => !f.devolucion);
+  const devoluciones = filas.filter((f) => f.devolucion);
   return {
-    cantidad: filas.length,
-    total: aCentavos(filas.reduce((suma, f) => suma + f.monto, 0)),
+    cantidad: pagos.length,
+    total: aCentavos(pagos.reduce((suma, f) => suma + f.monto, 0)),
     aDeuda: aCentavos(filas.reduce((suma, f) => suma + f.aDeuda, 0)),
+    devoluciones: devoluciones.length,
+    totalDevoluciones: aCentavos(devoluciones.reduce((suma, f) => suma + f.monto, 0)),
   };
 }
 
@@ -1369,6 +1489,7 @@ export const MONTO_EFECTIVO_MAX = 100000000000; // tope razonable por movimiento
 
 /** ¿Este pago salió del efectivo? Manda lo elegido al cargarlo ("Cómo se pagó"), después el lugar del planificador y, si no, la forma de pago del gasto. */
 export function esPagoEnEfectivo(pago, gasto) {
+  if (pago?.tipo === "devolucion") return false; // una devolución de mercadería no mueve plata
   if (pago?.forma) return pago.forma === "efectivo";
   if (pago?.fuente) return pago.fuente === "efectivo";
   return gasto?.formaPago === "efectivo";

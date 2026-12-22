@@ -2,9 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { htmlConfirmarPagos, htmlDisponibilidad, partesVivas, conPuntos } from "../docs/vista-disponibilidad.js";
 import { htmlConfig, htmlContacto, htmlEstadoVersion, htmlNotificaciones, textoVistaWhapp } from "../docs/vista-config.js";
-import { agregarPago, crearRemito, gastosAPagar, hoyISO, pagosDelPlan, remitosDe, resumenEfectivo } from "../docs/logica.js";
+import { agregarPago, crearRemito, filasDePagos, gastosAPagar, hoyISO, pagoDeRemitos, pagosDelPlan, remitosDe, remitosSinPago, repartirPago, resumenEfectivo } from "../docs/logica.js";
+import { htmlPagosRealizados } from "../docs/vista-pagos.js";
 import { htmlEfectivo, htmlFormMovimiento, textoMovimientoCargado } from "../docs/vista-efectivo.js";
-import { htmlDeuda, htmlFormDeuda, htmlFormPago, htmlFormRemito, htmlListaRemitos, htmlFiltrosRemitos, htmlTotalesRemitos, textoVistaMonto, htmlVistaPago, textoPlazoRemito } from "../docs/vista-deuda.js";
+import { htmlDeuda, htmlFormDeuda, htmlFormPago, htmlFormRemito, htmlListaRemitos, htmlRemito, htmlFiltrosRemitos, htmlTotalesRemitos, textoVistaMonto, htmlVistaPago, textoPlazoRemito, textoBotonPago, textoPagoCargado } from "../docs/vista-deuda.js";
 
 const HOY = "2026-12-10";
 const g = (id, descripcion, monto, fechaPago, extra = {}) => ({ id, descripcion, monto, fechaPago, estado: "a_pagar", pagos: [], ...extra });
@@ -359,7 +360,8 @@ test("Deuda Copani: formularios (deuda, remito nuevo y editado, pago)", () => {
   const feNA = htmlFormRemito({ detalle: { ...REMITOS[1], nro: "N/A" }, hoy: "2026-11-30" });
   assert.ok(feNA.includes('name="nro" maxlength="20" autocomplete="off" placeholder="Ej. 189 (vacío = N/A)" value=""'), "N/A se muestra como vacío");
   const fp = htmlFormPago({ detalles: REMITOS, hoy: "2026-11-30" });
-  assert.ok(fp.includes("Automático: el más antiguo") && !/<option value="[^"]*" selected>/.test(fp), "por defecto es automático (no se elige un remito)");
+  const empezar = fp.match(/<select name="empezar">[\s\S]*?<\/select>/)[0];
+  assert.ok(fp.includes("Automático: el más antiguo") && !/ selected>/.test(empezar), "por defecto es automático (no se elige un remito)");
   assert.ok(/<option value="ccc">Remito 207 · 14\/11 · saldo \$ 98\.640,00/.test(fp), "'Empezar por' lista los remitos con saldo");
   assert.ok(!fp.includes('value="bb"'), "y no los que ya están pagados");
   assert.ok(fp.includes("Transferencia") && fp.includes("Efectivo") && fp.includes("Cheque") && fp.includes('name="nota"') && fp.includes('name="empezar"'));
@@ -394,6 +396,86 @@ test("Deuda Copani: la vista previa del pago muestra cómo se reparte entre los 
   assert.ok(texto(htmlVistaPago(REMITOS, 50, "ccc")).includes("Remito 207 $ 50,00"), "con 'Empezar por' arranca por ese");
   assert.ok(!htmlVistaPago(REMITOS, 600000).includes("<img"), "el número de remito se escapa");
   assert.ok(a.nro === MALO && c.nro === "207");
+});
+
+const sinEtiquetas = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
+test("Deuda Copani: 'Cargar pago' permite elegir si es pago o devolución de mercadería y a qué se imputa", () => {
+  const fp = htmlFormPago({ detalles: REMITOS, hoy: "2026-12-22" });
+  assert.ok(fp.includes("Cargar pago o devolución") && fp.includes("<label>Tipo") && fp.includes("<label>Se imputa"));
+  assert.ok(/<select name="tipo"><option value="pago" selected>Pago<\/option><option value="devolucion">Devolución de mercadería<\/option><\/select>/.test(fp), "por defecto es un pago");
+  assert.ok(/<select name="destino"><option value="remitos" selected>A los remitos pendientes<\/option><option value="deuda">A la deuda congelada<\/option><\/select>/.test(fp), "y se imputa a los remitos");
+  assert.ok(fp.includes('id="campo-empezar">') && fp.includes('id="campo-forma">'), "'Empezar por' y 'Cómo se pagó' se ven");
+  assert.ok(fp.includes('data-clave=""') && fp.includes("Registrar pago") && fp.includes('id="btn-guardar-pago"'));
+  assert.equal(textoBotonPago({}), "Registrar pago");
+  assert.equal(textoBotonPago({ tipo: "devolucion" }), "Registrar devolución");
+  assert.equal(textoBotonPago({ tipo: "devolucion", editando: true }), "Guardar cambios");
+});
+
+test("Deuda Copani: 'Editar pago' trae lo cargado y oculta lo que no corresponde (devolución a la deuda)", () => {
+  const lista = [
+    { id: "a", ...crearRemito({ nro: "301", fecha: "2026-12-10", importe: 300000, vence: "2026-12-31" }, "2026-12-10T10:00:01Z") },
+    { id: "b", ...crearRemito({ nro: "302", fecha: "2026-12-11", importe: 400000, vence: "2026-12-31" }, "2026-12-10T10:00:02Z") },
+  ];
+  const r = repartirPago(remitosDe(lista), { monto: 435000, fecha: "2026-12-21", forma: "transferencia", nota: MALO, pagoId: "x1" });
+  const cargado = lista.map((g) => r.partes.find((p) => p.id === g.id)?.gasto ?? g);
+  const pago = pagoDeRemitos(cargado, "id:x1");
+  const fe = htmlFormPago({ detalles: remitosSinPago(cargado, "id:x1"), hoy: "2026-12-22", pago });
+  assert.ok(fe.includes("Editar pago") && fe.includes('data-clave="id:x1"') && fe.includes('data-pago-id="x1"') && fe.includes('value="435.000,00"') && fe.includes('value="2026-12-21"'));
+  assert.ok(fe.includes('<option value="transferencia" selected>') && fe.includes("Guardar cambios"));
+  assert.ok(!fe.includes("<img") && fe.includes("&lt;img src=x"), "la nota se escapa");
+  assert.ok(fe.includes("Remito 301 · 10/12 · saldo $ 300.000,00"), "la lista de 'Empezar por' son los remitos sin ese pago (el 301 vuelve a estar pendiente)");
+  const dev = htmlFormPago({ detalles: remitosSinPago(cargado, "id:x1"), hoy: "2026-12-22", pago: { ...pago, tipo: "devolucion", destino: "deuda", forma: "" } });
+  assert.ok(dev.includes("Editar devolución") && dev.includes('<option value="devolucion" selected>') && dev.includes('<option value="deuda" selected>'));
+  assert.ok(dev.includes('id="campo-empezar" hidden>') && dev.includes('id="campo-forma" hidden>'), "una devolución a la deuda no pide 'Empezar por' ni 'Cómo se pagó'");
+  assert.ok(sinEtiquetas(dev).includes("Deuda congelada − $ 435.000,00 Los remitos quedan como están (se anota en el remito 302)"), sinEtiquetas(dev));
+  const juntos = htmlFormPago({ detalles: [], hoy: "2026-12-22", pago: { ...pago, juntados: true } });
+  assert.ok(juntos.includes("se editan juntos"));
+});
+
+test("Deuda Copani: la vista previa de lo imputado a la deuda dice que los remitos no cambian", () => {
+  const t = sinEtiquetas(htmlVistaPago(REMITOS, 435000, null, { tipo: "devolucion", destino: "deuda" }));
+  assert.ok(t.startsWith("La devolución se imputa a la deuda congelada:") && t.includes("Deuda congelada − $ 435.000,00") && t.includes("Los remitos quedan como están (se anota en el remito 207)"), t);
+  assert.ok(!t.includes("queda pagado") && !t.includes("le quedan"), "no menciona saldos de remitos");
+  assert.match(htmlVistaPago(REMITOS, null, null, { destino: "deuda" }), /cómo baja la deuda/);
+  const aRemitos = sinEtiquetas(htmlVistaPago(REMITOS, 40000, null, { tipo: "devolucion", destino: "remitos" }));
+  assert.ok(aRemitos.startsWith("La devolución se reparte así:") && aRemitos.includes("le quedan"), aRemitos);
+  assert.ok(sinEtiquetas(htmlVistaPago(REMITOS, 40000)).startsWith("El pago se reparte así:"), "sin tipo ni destino, igual que antes");
+});
+
+test("Deuda Copani: el aviso al guardar dice qué se cargó y a qué se imputó", () => {
+  const parte = (nro) => ({ nro });
+  assert.equal(textoPagoCargado({ monto: 435000, tipo: "devolucion", destino: "deuda" }, { partes: [parte("302")], excedente: 435000 }), "Devolución de $ 435.000,00 imputada a la deuda congelada: los remitos quedan como estaban.");
+  assert.equal(textoPagoCargado({ monto: 50000, tipo: "pago", destino: "deuda" }, { partes: [parte("302")], excedente: 50000 }), "Pago de $ 50.000,00 imputado a la deuda congelada: los remitos quedan como estaban.");
+  assert.equal(textoPagoCargado({ monto: 100, tipo: "pago", destino: "remitos" }, { partes: [parte("1"), parte("2"), parte("3")], excedente: 0 }), "Pago de $ 100,00 cargado a los remitos 1, 2 y 3.");
+  assert.equal(textoPagoCargado({ monto: 100, tipo: "devolucion", destino: "remitos" }, { partes: [parte("1")], excedente: 40 }), "Devolución de $ 100,00 cargada al remito 1. Sobraron $ 40,00: se descuentan de la deuda.");
+});
+
+test("Deuda Copani: el detalle de cada remito marca las devoluciones y lo imputado a la deuda, con 'Editar' del pago entero", () => {
+  const g = agregarPago({ id: "z", ...crearRemito({ nro: "303", fecha: "2026-12-12", importe: 200000, vence: "2026-12-31" }, "2026-12-10T10:00:03Z") },
+    { fecha: "2026-12-21", monto: 435000, tipo: "devolucion", destino: "deuda", pagoId: "d1", nota: "Mercadería devuelta" });
+  const [d] = remitosDe([g]);
+  const html = htmlRemito(d, { abierto: true, hoy: "2026-12-22" });
+  const t = sinEtiquetas(html);
+  assert.ok(t.includes("Devolución de mercadería · Mercadería devuelta") && t.includes("Imputado a la deuda: baja $ 435.000,00"), t);
+  assert.ok(html.includes('data-deuda="editar-pago" data-clave="id:d1"') && html.includes('data-deuda="quitar-pago"'));
+  assert.ok(html.includes("Saldo pendiente") && t.includes("$ 200.000,00"), "el remito sigue con todo su saldo");
+});
+
+test("Detalle de pagos de Deuda Copani: devolución con su tipo, aparte del total pagado, y con Editar / Eliminar (solo ahí)", () => {
+  const lista = [{ id: "a", ...crearRemito({ nro: "301", fecha: "2026-12-10", importe: 300000, vence: "2026-12-31" }, "2026-12-10T10:00:01Z") }];
+  const dev = repartirPago(remitosDe(lista), { monto: 435000, fecha: "2026-12-21", tipo: "devolucion", destino: "deuda", pagoId: "d1" });
+  const pag = repartirPago(remitosDe([dev.partes[0].gasto]), { monto: 50000, fecha: "2026-12-20", forma: "efectivo", pagoId: "p1" });
+  const filas = filasDePagos([pag.partes[0].gasto], { soloRemitos: true });
+  const html = htmlPagosRealizados({ filas, ambito: "deuda" });
+  const t = sinEtiquetas(html);
+  assert.ok(t.includes("Total pagado $ 50.000,00 1 pago") && t.includes("Devoluciones $ 435.000,00 1 devolución de mercadería (no es plata pagada)") && t.includes("Bajó la deuda $ 435.000,00"), t);
+  assert.ok(t.includes("Tipo Devolución de mercadería") && t.includes("Forma de pago Efectivo"));
+  assert.equal((html.match(/data-pago="editar"/g) ?? []).length, 2);
+  assert.equal((html.match(/data-pago="eliminar"/g) ?? []).length, 2);
+  assert.ok(html.includes('data-clave="id:d1"') && html.includes('data-clave="id:p1"'));
+  assert.ok(!htmlPagosRealizados({ filas, ambito: "gastos" }).includes('data-pago="editar"'), "en Gastos no se edita: se hace en Deuda Copani");
+  assert.ok(!htmlPagosRealizados({ filas: filas.map((f) => ({ ...f, editable: false })), ambito: "deuda" }).includes('data-pago="editar"'), "lo que no es editable no lleva botones");
 });
 
 test("Configuración: sección 'Contacto Copani' con nombre y WhatsApp, en la nube y en la demo; lo escrito se escapa", () => {

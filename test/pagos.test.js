@@ -64,7 +64,7 @@ test("filasDePagos: fecha, monto, forma y destino de cada pago, el más reciente
   assert.equal(f[1].aDeuda, 30, "de los 130 pagados al remito de 100, 30 bajaron la deuda (y no figuran en los destinos)");
   assert.equal(f[2].nota, "en mano");
   assert.deepEqual(filasDePagos(lista, { soloRemitos: true }).map((x) => x.destinos[0].etiqueta), ["Remito 207 · Copani"], "solo los remitos de Copani");
-  assert.deepEqual(totalesDePagos(f), { cantidad: 4, total: 1130, aDeuda: 30 });
+  assert.deepEqual(totalesDePagos(f), { cantidad: 4, total: 1130, aDeuda: 30, devoluciones: 0, totalDevoluciones: 0 });
 });
 
 test("UN PAGO repartido entre varios remitos es UNA fila: una transferencia, varios remitos", () => {
@@ -78,7 +78,7 @@ test("UN PAGO repartido entre varios remitos es UNA fila: una transferencia, var
   assert.equal(f.length, 1, "una sola transferencia");
   assert.deepEqual([f[0].fecha, f[0].monto, f[0].forma, f[0].aDeuda, f[0].juntados], ["2026-11-28", 1323381.6, "Transferencia", 0, false]);
   assert.deepEqual(f[0].destinos, [{ etiqueta: "Remito 207 · Copani", monto: 98640 }, { etiqueta: "Remito 200 · Copani", monto: 941889.6 }, { etiqueta: "Remito N/A · Copani", monto: 282852 }]);
-  assert.deepEqual(totalesDePagos(f), { cantidad: 1, total: 1323381.6, aDeuda: 0 });
+  assert.deepEqual(totalesDePagos(f), { cantidad: 1, total: 1323381.6, aDeuda: 0, devoluciones: 0, totalDevoluciones: 0 });
   // y un pago en efectivo posterior, aparte
   orden = 0;
   const otros = remitosDe([remito("d", "300", "2026-11-30", 600000), remito("e", "301", "2026-11-30", 400000)]);
