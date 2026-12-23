@@ -542,6 +542,14 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   celular, tocar "Activar" (iPhone: instalar la app, iOS 16.4+); (6) probar con Actions → "Notificaciones push" → Run workflow (tipo `eventos`,
   prueba tildada). HECHO por el dueño el 29/11/2026: los 6 pasos, y la notificación de prueba llegó a su celular. Falta observar los avisos reales
   (pago registrado, cuenta saldada, vencimientos 8:05) y activar los demás celulares.
+- INCIDENTE DE NOTIFICACIONES (21–23/12/2026; causa probable, por confirmar con el dueño): desde la corrida #505 de "Notificaciones push" (21/12 23:51 UTC = 20:51 Argentina, unos 36 min después de publicar la 1.9.0 y
+  de que había que republicar las reglas) TODAS las corridas fallan con `No se pudo leer "config/push": HTTP 403 (Missing or insufficient permissions.)`: la cuenta "robot" perdió el permiso. Lo más probable es que al republicar las
+  reglas quedó el bloque `autorizado()` de EJEMPLO del repo (o sin el email del robot): las 3 personas siguen entrando porque tienen su documento en `usuarios` (`porUid()`), pero el robot no lo tiene y solo entra por su email en
+  `autorizado()`. CÓMO SE VE: solo la corrida diaria de las 8:05 queda en ROJO (y manda mail de GitHub); las de cada 5 minutos (pagos y cuentas saldadas) terminan en VERDE aunque fallen (`ejecutar.js` las silencia a propósito) y
+  la única pista es la anotación `::error::` dentro del job (Actions → corrida → Anotaciones, o `gh api repos/<repo>/check-runs/<job>/annotations`). Mientras dura, no salen los avisos de pago ni de vencimientos; los eventos
+  de más de 24 h se descartan al recuperarse. ARREGLO (lo hace el dueño en la consola de Firebase, no en el repo): en Reglas, `autorizado()` tiene que listar los 3 emails reales Y el de la cuenta robot (el del secret
+  `ROBOT_EMAIL`, en minúsculas); al republicar, pegar desde `function gastoValido(g) {` hasta el final y NO tocar el bloque `autorizado()`. Después probar con Actions → "Notificaciones push" → Run workflow (tipo `eventos`,
+  prueba tildada) y, si hace falta el aviso de hoy, tipo `vencimientos` con prueba destildada.
 - ENVÍO POR WHATSAPP (1.4.0): probar en un celular real (Android e iPhone) que "Enviar a Contacto Copani" abre la lista de apps con el PDF y que el mensaje aparece (si no, pegarlo: queda
   copiado). El contacto se guarda por dispositivo; si el dueño prefiere compartirlo entre los 3 usuarios, hay que guardarlo en Firestore (documento nuevo + reglas).
 - Probar en un iPhone real (instalación desde Safari) y en un Android real. Incluye el aviso de actualización: publicar una versión
