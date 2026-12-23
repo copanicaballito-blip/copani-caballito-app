@@ -113,6 +113,13 @@ async function crearNube() {
       for (const { id, ...datos } of lista) lote.set(fs.doc(db, "gastos", id), limpio(datos));
       await lote.commit();
     },
+    /** Guarda varios gastos y borra otro, todo junto o nada (eliminar un remito pasando a otro lo que bajó la deuda). */
+    async guardarVariosYBorrar(lista, idABorrar) {
+      const lote = fs.writeBatch(db);
+      for (const { id, ...datos } of lista) lote.set(fs.doc(db, "gastos", id), limpio(datos));
+      lote.delete(fs.doc(db, "gastos", idABorrar));
+      await lote.commit();
+    },
     borrar(id) {
       return fs.deleteDoc(fs.doc(db, "gastos", id));
     },
@@ -317,6 +324,11 @@ function crearDemo() {
     async guardarVarios(lista) {
       const ids = new Set(lista.map((g) => g.id));
       gastos = [...gastos.filter((g) => !ids.has(g.id)), ...lista.map(({ id, ...datos }) => ({ id, ...copia(datos) }))];
+      cambiaron();
+    },
+    async guardarVariosYBorrar(lista, idABorrar) {
+      const ids = new Set(lista.map((g) => g.id));
+      gastos = [...gastos.filter((g) => !ids.has(g.id) && g.id !== idABorrar), ...lista.map(({ id, ...datos }) => ({ id, ...copia(datos) }))];
       cambiaron();
     },
     async borrar(id) {

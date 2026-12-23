@@ -10,7 +10,7 @@ import {
   FUENTES, gastosAPagar, fuentePorDefecto, sugerirPlan, limpiarPlan, errorDelPlan, pagosDelPlan, DIAS_PLAZO_INICIAL, normalizarDias,
   disponibleDespuesDePagar, resumenPlan, parseDisponible, disponiblesDe, eventoDePago, montoAlMarcarPagado,
   esRemito, remitosDe, crearRemito, editarRemito, validarRemito, validarPagoDeuda, repartirPago, validarDeuda, etiquetaComoSePago,
-  pagoDeRemitos, remitosSinPago, editarPagoDeRemitos, eliminarPagoDeRemitos,
+  pagoDeRemitos, remitosSinPago, editarPagoDeRemitos, eliminarPagoDeRemitos, eliminarRemitoConservandoBajas,
   formatoPesosCentavos, sumarDias, DIAS_VENCIMIENTO_REMITO, numeroConComa, agruparRemitos,
   normalizarWhatsApp, mensajeReporteCopani, enlaceWhatsApp, validarContacto,
   COMO_SE_PAGO, ETIQUETAS_COMO_SE_PAGO, etiquetaFuente, filasDePagos, marcarComoPagado, desmarcarPagado,
@@ -1833,7 +1833,6 @@ function pintarListaRemitos() {
 }
 
 const remitoPorId = (id) => unicos.find((g) => g.id === id && esRemito(g));
-const detalleDe = (g) => remitosDe([g])[0];
 
 /**
  * Abre el cuadro con el formulario que corresponda ("deuda", "remito", "pago" o "pago-editar"). `id` es el remito (para "remito" y para elegir con
@@ -1899,6 +1898,7 @@ contenido.addEventListener("click", (ev) => {
     case "enviar-reporte": return enviarReporteContacto(boton);
     case "detalle-pagos": return abrirHistorial("deuda");
     case "editar-pago": return abrirDeuda("pago-editar", boton.dataset.clave);
+    case "eliminar-pago": return eliminarPagoDeuda(boton.dataset.clave);
     case "detalle":
       if (remitosAbiertos.has(id)) remitosAbiertos.delete(id);
       else remitosAbiertos.add(id);
@@ -1910,11 +1910,13 @@ contenido.addEventListener("click", (ev) => {
     }
     case "eliminar-remito": {
       const g = remitoPorId(id);
-      const baja = g ? detalleDe(g).excedente : 0; // lo que se anotó en este remito y bajó la deuda (pagos de más o imputados a la deuda)
-      const textoDeuda = baja > 0 ? ` Además, ${formatoPesosCentavos(baja)} que figuran en este remito y bajaron la deuda dejarán de contar (la deuda sube).` : "";
-      if (g && confirm(`¿Eliminar el remito ${g.remito}? También se borra de Gastos, con todos sus pagos.${textoDeuda} No se puede deshacer.`)) {
+      if (!g) return;
+      // Lo que bajó la deuda y estaba anotado en este remito (no es del remito) se pasa al remito más nuevo que quede: eliminarlo no cambia la deuda.
+      const { cambiados, perdido } = eliminarRemitoConservandoBajas(unicos, g.id);
+      const textoDeuda = perdido > 0 ? ` Además, ${formatoPesosCentavos(perdido)} que bajaron la deuda dejarán de contar (la deuda sube), porque no queda otro remito donde conservarlos.` : "";
+      if (confirm(`¿Eliminar el remito ${g.remito}? También se borra de Gastos, con todos sus pagos.${textoDeuda} No se puede deshacer.`)) {
         remitosAbiertos.delete(id);
-        datos.borrar(g.id).catch(falloAlGuardar);
+        (cambiados.length ? datos.guardarVariosYBorrar(cambiados, g.id) : datos.borrar(g.id)).catch(falloAlGuardar);
       }
       return;
     }

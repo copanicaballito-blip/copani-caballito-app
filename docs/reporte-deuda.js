@@ -1,10 +1,11 @@
 // Reporte de remitos en PDF ("Extraer reporte" de la solapa Deuda Copani). Mismo diseño que el reporte de la otra app:
-// portada roja con el logo, resumen (deuda, excedentes, saldo de remitos), tabla de remitos y detalle de pagos, con los
-// totales al pie de cada tabla y "Página n de N". Si hay muchos remitos o pagos, las tablas siguen en las páginas que hagan falta.
+// portada roja con el logo, resumen (deuda, bajas de la deuda, saldo de remitos), tabla de remitos, detalle de pagos y, si las hay, las
+// bajas de la deuda (devoluciones y pagos aplicados a la deuda: no son de ningún remito), con los totales al pie de cada tabla y
+// "Página n de N". Si hay muchos remitos o pagos, las tablas siguen en las páginas que hagan falta.
 import { LOGO_PDF } from "./logo-pdf.js";
 import { A4, DocumentoPdf, desdeBase64, recortarTexto } from "./pdf.js";
 import {
-  etiquetaComoSePago, formatoFecha, formatoPesosCentavos, numeroConComa, pagosDeRemitos, resumenDeuda, resumenRemitos,
+  bajasDeLaDeuda, etiquetaComoSePago, formatoFecha, formatoPesosCentavos, numeroConComa, pagosDeRemitos, resumenDeuda, resumenRemitos,
 } from "./logica.js";
 
 export const TIPO_PDF = "application/pdf";
@@ -55,6 +56,8 @@ export function crearReporteDeudaPdf({ deuda, detalles, ahora = new Date() }) {
   const resumen = resumenDeuda(deuda, detalles);
   const totales = resumenRemitos(detalles);
   const pagos = pagosDeRemitos(detalles);
+  const bajas = bajasDeLaDeuda(detalles, deuda);
+  const totalBajas = bajas.filter((b) => b.cuenta).reduce((suma, b) => suma + b.monto, 0); // solo las que se descuentan de la deuda cargada
   // Una devolución de mercadería figura en el detalle pero no es plata pagada: no suma en el total.
   const devoluciones = pagos.filter((p) => p.tipo === "devolucion").length;
   const totalPagos = pagos.filter((p) => p.tipo !== "devolucion").reduce((suma, p) => suma + p.monto, 0);
@@ -80,8 +83,8 @@ export function crearReporteDeudaPdf({ deuda, detalles, ahora = new Date() }) {
         nota: deuda ? `Cargada al ${formatoFecha(deuda.fecha)}: ${formatoPesosCentavos(deuda.monto)}` : "Todavía no se cargó la deuda",
       },
       {
-        x: 238, rotulo: "EXCEDENTES APLICADOS", valor: formatoPesosCentavos(resumen.excedentes), colorValor: C.verde,
-        nota: "Pagos de más, o imputados a la deuda",
+        x: 238, rotulo: "BAJAS DE LA DEUDA", valor: formatoPesosCentavos(resumen.excedentes), colorValor: C.verde,
+        nota: "Devoluciones y pagos aplicados a la deuda",
       },
       {
         x: 414, rotulo: "SALDO PENDIENTE REMITOS", valor: formatoPesosCentavos(totales.saldo), colorValor: C.texto,
@@ -164,9 +167,8 @@ export function crearReporteDeudaPdf({ deuda, detalles, ahora = new Date() }) {
     columnas: [
       { x: 40, alinear: "izq", titulo: "Remito", negrita: true },
       { x: 114, alinear: "izq", titulo: "Fecha" },
-      { x: 271, desdeX: 210, alinear: "der", titulo: "Importe" },
-      { x: 361, desdeX: 300, alinear: "der", titulo: "Pago" },
-      { x: 441, desdeX: 380, alinear: "der", titulo: "Excedente" },
+      { x: 330, desdeX: 269, alinear: "der", titulo: "Importe" },
+      { x: 442, desdeX: 381, alinear: "der", titulo: "Pago" },
       { x: 554, desdeX: 494, alinear: "der", titulo: "Saldo pendiente" },
     ],
     filas: detalles.map((d) => [
@@ -174,12 +176,11 @@ export function crearReporteDeudaPdf({ deuda, detalles, ahora = new Date() }) {
       formatoFecha(d.fecha),
       { importe: d.importe },
       { importe: d.pago },
-      { importe: d.excedente > 0 ? d.excedente : null },
       { importe: d.saldo > 0 ? d.saldo : null },
     ]),
     total: [
       `${totales.cantidad} ${totales.cantidad === 1 ? "remito" : "remitos"}`, "",
-      { importe: totales.importe }, { importe: totales.pago }, { importe: totales.excedente }, { importe: totales.saldo },
+      { importe: totales.importe }, { importe: totales.pago }, { importe: totales.saldo },
     ],
     vacio: "Todavía no hay remitos cargados.",
   });
@@ -197,7 +198,7 @@ export function crearReporteDeudaPdf({ deuda, detalles, ahora = new Date() }) {
       p.nro,
       p.fecha ? formatoFecha(p.fecha) : "—",
       p.tipo === "devolucion" ? "Devolución" : p.forma ? etiquetaComoSePago(p.forma) : "—",
-      [p.nota, p.destino === "deuda" ? "Imputado a la deuda" : ""].filter(Boolean).join(" · "),
+      p.nota,
       { importe: p.monto },
     ]),
     total: [
@@ -206,6 +207,27 @@ export function crearReporteDeudaPdf({ deuda, detalles, ahora = new Date() }) {
     ],
     vacio: "Todavía no hay pagos cargados.",
   });
+
+  // Lo que bajó la deuda congelada no es de ningún remito: va en su propia tabla (solo si hubo).
+  if (bajas.length) {
+    tabla({
+      titulo: "Bajas de la deuda",
+      columnas: [
+        { x: 40, alinear: "izq", titulo: "Fecha", negrita: true },
+        { x: 112, alinear: "izq", titulo: "Tipo / Cómo se pagó", max: 130 },
+        { x: 252, alinear: "izq", titulo: "Nota", max: 232 },
+        { x: 554, desdeX: 494, alinear: "der", titulo: "Baja" },
+      ],
+      filas: bajas.map((b) => [
+        formatoFecha(b.fecha),
+        b.tipo === "devolucion" ? "Devolución" : b.forma ? etiquetaComoSePago(b.forma) : "—",
+        [b.nota, b.soloDeuda ? "" : `Parte de un pago de ${formatoPesosCentavos(b.total)}`, b.cuenta ? "" : "Anterior a la deuda cargada: no se descuenta"].filter(Boolean).join(" · "),
+        { importe: b.monto },
+      ]),
+      total: [`${bajas.length} ${bajas.length === 1 ? "baja" : "bajas"}`, "", "", { importe: totalBajas }],
+      vacio: "",
+    });
+  }
 
   // ---- Pie de cada página (ahora que se sabe cuántas son) y banda roja de abajo
   const cantidad = doc.paginas.length;

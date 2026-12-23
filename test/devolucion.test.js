@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   agregarPago, crearRemito, detalleRemito, remitosDe, repartirPago, resumenDeuda, resumenRemitos, validarPagoDeuda, totalPagos, saldoDe,
   esPagoEnEfectivo, pagosEnEfectivo, resumenEfectivo, formaDelPago, filasDePagos, totalesDePagos, pagosDeRemitos, agruparRemitos, eventoDePago,
-  claveDePagoRemito, pagoDeRemitos, remitosSinPago, eliminarPagoDeRemitos, editarPagoDeRemitos,
+  claveDePagoRemito, pagoDeRemitos, remitosSinPago, eliminarPagoDeRemitos, editarPagoDeRemitos, bajasDeLaDeuda, eliminarRemitoConservandoBajas,
   TIPOS_PAGO_DEUDA, DESTINOS_PAGO_DEUDA, ETIQUETAS_TIPO_PAGO, ETIQUETAS_DESTINO_PAGO,
 } from "../docs/logica.js";
 
@@ -122,7 +122,7 @@ test("el detalle de pagos: una devolución figura con su tipo, no suma en 'Total
   assert.equal(filas[0].clave, "id:d");
   assert.deepEqual(totalesDePagos(filas), { cantidad: 1, total: 50000, aDeuda: 435000, devoluciones: 1, totalDevoluciones: 435000 });
   const rep = pagosDeRemitos(remitosDe(despues));
-  assert.deepEqual(rep.map((p) => [p.tipo, p.destino, p.monto]).sort(), [["devolucion", "deuda", 435000], ["pago", "remitos", 50000]]);
+  assert.deepEqual(rep.map((p) => [p.tipo, p.monto]), [["pago", 50000]], "el reporte de pagos trae solo lo aplicado a remitos: lo que bajó la deuda no es de ningún remito");
 });
 
 test("remitos unificados en Gastos: lo imputado a la deuda no cambia el gasto del día ni lo pagado", () => {
@@ -270,4 +270,93 @@ test("un pago marcado 'Pagado' a mano (manual) no se confunde con un pago cargad
   const g = { ...remito("a", "1", "2026-12-10", 100), estado: "pagado", pagos: [{ fecha: "2026-12-21", monto: 100, manual: true }] };
   const fila = filasDePagos([g], { soloRemitos: true })[0];
   assert.equal(fila.editable, false, "el pago anotado al marcar 'Pagado' se corrige desde Gastos");
+});
+
+// ---- Lo que baja la deuda no es de ningún remito (1.10.1) -----------------------------------------------------------
+
+test("un remito solo cuenta lo aplicado a él: lo imputado a la deuda no figura en su pago, su detalle ni su saldo", () => {
+  const lista = remitos();
+  const r = repartirPago(remitosDe(lista), { monto: 435000, fecha: "2026-12-21", tipo: "devolucion", destino: "deuda", pagoId: "d" });
+  const d = remitosDe(guardar(lista, r.partes.map((p) => p.gasto)));
+  const nuevo = d.find((x) => x.nro === "303");
+  assert.equal(nuevo.pago, 0, "el 303 tiene la baja anotada pero su pago sigue en 0");
+  assert.deepEqual(nuevo.pagos.map((p) => [p.aplicado, p.excedente]), [[0, 435000]]);
+  assert.equal(nuevo.saldo, 200000);
+  assert.equal(resumenRemitos(d).pago, 0);
+});
+
+test("un pago que cubre remitos y además sobra: el remito cuenta lo aplicado y lo que sobró es una baja de la deuda", () => {
+  const lista = remitos();
+  const r = repartirPago(remitosDe(lista), { monto: 1000000, fecha: "2026-12-21", forma: "transferencia", pagoId: "p" });
+  const d = remitosDe(guardar(lista, r.partes.map((p) => p.gasto)));
+  assert.deepEqual(d.map((x) => [x.nro, x.pago, x.saldo]), [["301", 300000, 0], ["302", 400000, 0], ["303", 200000, 0]], "el pago de cada remito no pasa de su importe");
+  assert.equal(resumenRemitos(d).pago, 900000);
+  assert.equal(resumenRemitos(d).excedente, 100000);
+});
+
+test("bajasDeLaDeuda: una fila por pago, con lo que bajó la deuda, aparte de los remitos", () => {
+  const lista = remitos();
+  const dev = repartirPago(remitosDe(lista), { monto: 435000, fecha: "2026-12-21", tipo: "devolucion", destino: "deuda", pagoId: "d", nota: "carteles" });
+  let hoy = guardar(lista, dev.partes.map((p) => p.gasto));
+  const sobra = repartirPago(remitosDe(hoy), { monto: 1000000, fecha: "2026-12-22", forma: "transferencia", pagoId: "p" });
+  hoy = guardar(hoy, sobra.partes.map((p) => p.gasto));
+  const bajas = bajasDeLaDeuda(remitosDe(hoy), DEUDA);
+  assert.deepEqual(bajas.map((b) => [b.fecha, b.tipo, b.monto, b.total, b.soloDeuda, b.cuenta, b.clave]), [
+    ["2026-12-22", "pago", 100000, 1000000, false, true, "id:p"],
+    ["2026-12-21", "devolucion", 435000, 435000, true, true, "id:d"],
+  ], "la devolución a la deuda es toda baja; del pago, solo bajó lo que sobró (el resto cubrió remitos)");
+  assert.equal(bajas[1].nota, "carteles");
+  assert.equal(bajas.reduce((suma, b) => suma + b.monto, 0), resumenDeuda(DEUDA, remitosDe(hoy)).excedentes, "las bajas suman lo que resta resumenDeuda");
+  assert.deepEqual(bajasDeLaDeuda(remitosDe(lista), DEUDA), [], "sin bajas, nada");
+});
+
+test("bajasDeLaDeuda: una baja anterior a la fecha de la deuda cargada se lista pero avisa que no cuenta", () => {
+  const lista = remitos();
+  const r = repartirPago(remitosDe(lista), { monto: 1000, fecha: "2026-11-20", destino: "deuda", pagoId: "v" });
+  const bajas = bajasDeLaDeuda(remitosDe(guardar(lista, r.partes.map((p) => p.gasto))), DEUDA);
+  assert.deepEqual(bajas.map((b) => [b.monto, b.cuenta]), [[1000, false]]);
+  assert.equal(resumenDeuda(DEUDA, remitosDe(guardar(lista, r.partes.map((p) => p.gasto)))).excedentes, 0);
+});
+
+test("bajasDeLaDeuda: un pago repartido en varios remitos y editado sigue siendo UNA fila", () => {
+  const lista = remitos();
+  const e = repartirPago(remitosDe(lista), { monto: 1200000, fecha: "2026-12-21", forma: "efectivo", pagoId: "p" });
+  const bajas = bajasDeLaDeuda(remitosDe(guardar(lista, e.partes.map((p) => p.gasto))), DEUDA);
+  assert.equal(bajas.length, 1);
+  assert.deepEqual([bajas[0].monto, bajas[0].total, bajas[0].forma], [300000, 1200000, "efectivo"]);
+});
+
+test("eliminar el remito donde está anotada una baja NO cambia la deuda: la baja pasa al remito más nuevo que queda", () => {
+  const lista = remitos();
+  const dev = repartirPago(remitosDe(lista), { monto: 435000, fecha: "2026-12-21", tipo: "devolucion", destino: "deuda", pagoId: "d" });
+  const hoy = guardar(lista, dev.partes.map((p) => p.gasto));
+  const antes = resumenDeuda(DEUDA, remitosDe(hoy)).actual;
+  assert.equal(dev.partes[0].id, "c", "la baja quedó anotada en el 303, el más nuevo");
+  const r = eliminarRemitoConservandoBajas(hoy, "c");
+  assert.equal(r.perdido, 0);
+  assert.deepEqual(r.cambiados.map((g) => g.id), ["b"], "pasa al 302, el más nuevo que queda");
+  const despues = guardar(hoy.filter((g) => g.id !== "c"), r.cambiados);
+  assert.equal(resumenDeuda(DEUDA, remitosDe(despues)).actual, antes, "la deuda es la misma");
+  assert.deepEqual(bajasDeLaDeuda(remitosDe(despues), DEUDA).map((b) => [b.clave, b.tipo, b.monto]), [["id:d", "devolucion", 435000]], "sigue siendo la misma devolución, editable");
+  assert.equal(remitosDe(despues).find((x) => x.nro === "302").saldo, 400000, "el 302 no cambió de saldo");
+});
+
+test("eliminar un remito cuyo pago tuvo excedente: lo que sobró se conserva como baja de la deuda", () => {
+  const lista = remitos();
+  const e = repartirPago(remitosDe(lista), { monto: 1000000, fecha: "2026-12-21", forma: "transferencia", pagoId: "p" });
+  const hoy = guardar(lista, e.partes.map((p) => p.gasto));
+  const antes = resumenDeuda(DEUDA, remitosDe(hoy)).actual;
+  const r = eliminarRemitoConservandoBajas(hoy, "c");
+  const despues = guardar(hoy.filter((g) => g.id !== "c"), r.cambiados);
+  assert.equal(resumenDeuda(DEUDA, remitosDe(despues)).actual, antes);
+  assert.deepEqual(bajasDeLaDeuda(remitosDe(despues), DEUDA).map((b) => [b.monto, b.clave]), [[100000, "id:p"]]);
+});
+
+test("eliminar un remito sin bajas no toca a los demás; si es el único, avisa cuánto dejará de contar", () => {
+  const lista = remitos();
+  assert.deepEqual(eliminarRemitoConservandoBajas(lista, "c"), { cambiados: [], perdido: 0 });
+  const unico = [lista[0]];
+  const r = repartirPago(remitosDe(unico), { monto: 50000, fecha: "2026-12-21", destino: "deuda", pagoId: "x" });
+  const hoy = guardar(unico, r.partes.map((p) => p.gasto));
+  assert.deepEqual(eliminarRemitoConservandoBajas(hoy, "a"), { cambiados: [], perdido: 50000 });
 });

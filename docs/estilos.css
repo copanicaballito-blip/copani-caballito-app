@@ -376,14 +376,18 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .remito.estado-a_pagar { border-left-color: var(--a_pagar); }
 .cifras { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 2px 0; }
 .cifras div { background: var(--fondo); border-radius: 10px; padding: 6px 10px; min-width: 0; }
+.cifras div:last-child:nth-child(odd) { grid-column: 1 / -1; } /* con 3 cifras, la última ocupa todo el ancho */
 .cifras dt { font-size: .75rem; color: var(--suave); }
 .cifras dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
 .remito-botones { display: flex; flex-wrap: wrap; gap: 6px; }
 .remito-botones button { flex: 1 1 auto; min-height: 42px; padding: 6px 12px; font-size: .92rem; }
-.remito-pagos li { align-items: start; grid-template-columns: 1fr auto; }
-.remito-pagos .pago-botones { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 6px; }
-.remito-pagos small { display: block; color: var(--suave); font-weight: 400; overflow-wrap: anywhere; }
+.remito-pagos li, .bajas-lista li { align-items: start; grid-template-columns: 1fr auto; }
+.remito-pagos .pago-botones, .bajas-lista .pago-botones { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 6px; }
+.remito-pagos small, .bajas-lista small { display: block; color: var(--suave); font-weight: 400; overflow-wrap: anywhere; }
 .remito-pagos small.verde { color: var(--pagado); font-weight: 600; }
+.bajas { margin-top: 6px; }
+.bajas .nota { margin: 0 0 8px; }
+.bajas-lista li.devolucion { border-left: 4px solid #f08a1c; }
 .deuda-totales { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; background: #fbf1e6; border: 1px solid var(--borde); border-radius: 12px; padding: 12px; margin-top: 12px; }
 .deuda-totales strong { grid-column: 1 / -1; }
 .deuda-totales span { display: block; font-size: .75rem; color: var(--suave); }

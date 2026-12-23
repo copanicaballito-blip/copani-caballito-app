@@ -91,7 +91,7 @@ test("el reporte de remitos trae lo mismo que el reporte de ejemplo: resumen, re
   for (const esperado of [
     "Reporte de remitos", "Copani Caballito · Emitido el 30/11/2026 04:53 p. m.".replace("·", "·"),
     "DEUDA CON COPANI", "$ 37.912.714,47", "Cargada al 14/11/2026: $ 37.912.714,47",
-    "EXCEDENTES APLICADOS", "$ 0,00", "SALDO PENDIENTE REMITOS", "98.640,00", "1 remito con saldo",
+    "BAJAS DE LA DEUDA", "$ 0,00", "SALDO PENDIENTE REMITOS", "98.640,00", "1 remito con saldo",
     "Remitos", "189", "195", "207", "02/11/2026", "1.077.271,20", "3 remitos", "Detalle de pagos", "Efectivo", "Transferencia",
     "Entregado a Jesús en el local".replace("ú", "ú"), "Informado a Carolina 15/11", "3 pagos", "Página 1 de 1",
   ]) {
@@ -101,13 +101,16 @@ test("el reporte de remitos trae lo mismo que el reporte de ejemplo: resumen, re
   assert.deepEqual(crearReporteDeudaPdf({ deuda: DEUDA, detalles: ejemplo(), ahora: AHORA }), bytes, "mismos datos, mismo archivo");
 });
 
-test("el reporte muestra el excedente y baja la deuda; con saldo en el remito lo marca", () => {
+test("el reporte baja la deuda con lo que sobró de un pago y lo muestra aparte, sin ponerlo en el remito", () => {
   orden = 0;
   const g = remito("x", "400", "2026-11-20", 100000, [{ fecha: "2026-11-21", monto: 115000, forma: "transferencia", nota: "de más" }]);
   const t = textos(crearReporteDeudaPdf({ deuda: DEUDA, detalles: remitosDe([g]), ahora: AHORA }));
   assert.ok(t.includes("$ 37.897.714,47"), "la deuda baja el excedente (15.000)");
-  assert.ok(t.includes("$ 15.000,00"), "excedentes aplicados");
-  assert.ok(t.includes("115.000,00") && t.includes("100.000,00"));
+  assert.ok(t.includes("$ 15.000,00"), "bajas de la deuda");
+  assert.ok(t.includes("100.000,00") && !t.includes("115.000,00"), "el remito y el detalle de pagos traen solo lo aplicado al remito (100.000)");
+  assert.ok(!t.includes("Excedente"), "el remito ya no tiene columna de excedente");
+  assert.ok(t.includes("Bajas de la deuda") && t.includes("1 baja") && t.includes("15.000,00"), "lo que sobró figura en su propia tabla");
+  assert.ok(t.includes("de más · Parte de un pago de $ 115.000,00"), "y aclara de qué pago salió");
 });
 
 test("sin deuda cargada, sin remitos y sin pagos el reporte igual sale, con avisos", () => {
@@ -151,9 +154,20 @@ test("el reporte muestra una devolución de mercadería sin sumarla como plata p
   const dev = agregarPago(g, { fecha: "2026-11-22", monto: 435000, tipo: "devolucion", destino: "deuda", nota: "Devuelto" });
   const t = textos(crearReporteDeudaPdf({ deuda: DEUDA, detalles: remitosDe([dev]), ahora: AHORA }));
   assert.ok(t.includes("$ 37.477.714,47"), "la deuda baja 435.000");
-  assert.ok(t.includes("Devolución") && t.includes("Devuelto · Imputado a la deuda"));
-  assert.ok(t.includes("1 pago y 1 devolución"), "el total aclara que hay una devolución");
+  assert.ok(t.includes("Bajas de la deuda") && t.includes("Devolución") && t.includes("Devuelto"));
+  assert.ok(t.includes("1 pago") && t.includes("1 baja"), "el pago a los remitos y la devolución a la deuda van en tablas distintas");
   assert.ok(t.includes("100.000,00") && t.includes("435.000,00"));
   assert.ok(!t.includes("535.000,00"), "la devolución no se suma al total pagado");
   assert.ok(t.includes("$ 200.000,00"), "el remito sigue con su saldo");
+  assert.ok(!t.includes("Imputado a la deuda"), "ningún remito ni pago lleva la marca: la baja no es de un remito");
+});
+
+test("una devolución aplicada a los remitos figura en el detalle de pagos como Devolución y no suma en el total", () => {
+  orden = 0;
+  const g = remito("z", "600", "2026-11-20", 300000, []);
+  const dev = agregarPago(g, { fecha: "2026-11-22", monto: 50000, tipo: "devolucion", nota: "Cajas rotas" });
+  const t = textos(crearReporteDeudaPdf({ deuda: DEUDA, detalles: remitosDe([dev]), ahora: AHORA }));
+  assert.ok(t.includes("Devolución") && t.includes("Cajas rotas"));
+  assert.ok(t.includes("0 pagos y 1 devolución"));
+  assert.ok(!t.includes("Bajas de la deuda"), "sin bajas, no hay tabla de bajas");
 });

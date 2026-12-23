@@ -157,9 +157,9 @@ test("EXCEDENTE: con un solo remito pendiente, lo que sobra del pago baja la deu
   assert.equal(p.gasto.estado, "pagado");
   assert.deepEqual(p.gasto.pagos.at(-1), { fecha: "2026-11-22", monto: 55000, forma: "transferencia", nota: "de más" });
   const d = detalleRemito(p.gasto);
-  assert.equal(d.pago, 115000);
+  assert.equal(d.pago, 100000, "el pago del remito es solo lo aplicado al remito: el excedente no es suyo (baja la deuda)");
   assert.equal(d.excedente, 15000);
-  assert.deepEqual(d.pagos.map((x) => x.excedente), [0, 15000]);
+  assert.deepEqual(d.pagos.map((x) => [x.aplicado, x.excedente]), [[60000, 0], [40000, 15000]]);
   assert.equal(resumenDeuda(DEUDA, [d]).actual, aCentavos(37912714.47 - 15000));
   assert.equal(resumenDeuda(DEUDA, [d]).excedentes, 15000);
 });

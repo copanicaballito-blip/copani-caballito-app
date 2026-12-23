@@ -941,9 +941,11 @@ function porAntiguedad(a, b) {
 }
 
 /**
- * Todo lo que se muestra de un remito: importe, lo pagado, el excedente, el saldo y cada pago con su parte de excedente.
- * Los pagos se recorren por fecha: cada uno completa lo que faltaba del remito y lo que sobra es excedente (si se imputó a la deuda, todo
- * es excedente y no toca el remito). Un remito que se
+ * Todo lo que se muestra de un remito: importe, lo pagado, el saldo y cada pago con su parte APLICADA al remito y su parte de excedente.
+ * Los pagos se recorren por fecha: cada uno completa lo que faltaba del remito (`aplicado`) y lo que sobra es excedente, que no es del remito:
+ * baja la deuda congelada (si se imputó a la deuda, todo es excedente y no toca el remito). `pago` es solo lo aplicado al remito (nunca más que su
+ * importe); el `excedente` queda en el detalle porque es lo que resumenDeuda resta, pero las pantallas no lo muestran dentro del remito: se ve
+ * aparte, en "Bajas de la deuda" (bajasDeLaDeuda). Un remito que se
  * marcó "Pagado" a mano sin pagos cuenta como pagado en su totalidad ("manual"): ese monto no tiene fecha ni forma.
  */
 export function detalleRemito(gasto) {
@@ -953,10 +955,11 @@ export function detalleRemito(gasto) {
     .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.indice - b.indice);
   let acumulado = manual;
   const pagos = ordenados.map((p) => {
-    if (p.destino === "deuda") return { ...p, excedente: aCentavos(p.monto) }; // imputado a la deuda: todo es excedente y el remito no cambia
+    if (p.destino === "deuda") return { ...p, aplicado: 0, excedente: aCentavos(p.monto) }; // imputado a la deuda: todo es excedente y el remito no cambia
     const falta = Math.max(0, aCentavos(gasto.monto - acumulado));
     acumulado = aCentavos(acumulado + p.monto);
-    return { ...p, excedente: aCentavos(p.monto - Math.min(p.monto, falta)) };
+    const excedente = aCentavos(p.monto - Math.min(p.monto, falta));
+    return { ...p, aplicado: aCentavos(p.monto - excedente), excedente };
   });
   const saldo = saldoDe(gasto);
   return {
@@ -967,7 +970,7 @@ export function detalleRemito(gasto) {
     vence: gasto.fechaPago,
     cargadoEn: gasto.cargadoEn ?? "",
     importe: gasto.monto,
-    pago: acumulado,
+    pago: aCentavos(manual + pagos.reduce((suma, p) => suma + p.aplicado, 0)),
     manual,
     excedente: aCentavos(pagos.reduce((suma, p) => suma + p.excedente, 0)),
     saldo,
@@ -997,14 +1000,18 @@ export function resumenRemitos(detalles) {
 }
 
 /**
- * Todos los pagos para el reporte, agrupados por remito (en el orden de los remitos) y por fecha dentro de cada uno.
- * Un remito marcado "Pagado" a mano aparece con una línea "Marcado como pagado" por lo que no tiene pagos.
+ * Los pagos APLICADOS A LOS REMITOS para el reporte, agrupados por remito (en el orden de los remitos) y por fecha dentro de cada uno.
+ * Lo que bajó la deuda congelada no figura acá (no es de ningún remito): sale aparte, en bajasDeLaDeuda. Un remito marcado "Pagado"
+ * a mano aparece con una línea "Marcado como pagado" por lo que no tiene pagos.
  */
 export function pagosDeRemitos(detalles) {
   const filas = [];
   for (const d of detalles) {
-    if (d.manual > 0) filas.push({ nro: d.nro, fecha: "", forma: "", nota: "Marcado como pagado", monto: d.manual, excedente: 0, manual: true, tipo: "pago", destino: "remitos" });
-    for (const p of d.pagos) filas.push({ nro: d.nro, fecha: p.fecha, forma: p.forma ?? "", nota: p.nota ?? "", monto: p.monto, excedente: p.excedente, manual: false, tipo: p.tipo === "devolucion" ? "devolucion" : "pago", destino: p.destino === "deuda" ? "deuda" : "remitos" });
+    if (d.manual > 0) filas.push({ nro: d.nro, fecha: "", forma: "", nota: "Marcado como pagado", monto: d.manual, manual: true, tipo: "pago" });
+    for (const p of d.pagos) {
+      if (!(p.aplicado > 0)) continue; // un pago imputado a la deuda no es de este remito
+      filas.push({ nro: d.nro, fecha: p.fecha, forma: p.forma ?? "", nota: p.nota ?? "", monto: p.aplicado, manual: false, tipo: p.tipo === "devolucion" ? "devolucion" : "pago" });
+    }
   }
   return filas;
 }
@@ -1253,6 +1260,53 @@ export function resumenDeuda(deuda, detalles) {
   excedentes = aCentavos(excedentes);
   const cargada = deuda ? deuda.monto : null;
   return { cargada, fecha: deuda?.fecha ?? null, excedentes, actual: cargada === null ? null : aCentavos(cargada - excedentes) };
+}
+
+/**
+ * BAJAS DE LA DEUDA (versión 1.10.1): lo que bajó la deuda congelada, UNA fila por pago o devolución, aparte de los remitos. Son los pagos imputados
+ * a la deuda y lo que sobró de un pago después de saldar los remitos (excedente). Aunque se guardan junto a un remito (no hace falta tocar la base),
+ * no son de ese remito: no cambian su saldo ni su estado y las pantallas no se los muestran ahí.
+ * Fila: { clave, pagoId, fecha, tipo "pago"|"devolucion", forma, fuente, nota, monto (lo que bajó la deuda), total (el pago entero),
+ * soloDeuda (todo el pago bajó la deuda; si no, el resto cubrió remitos), cuenta (su fecha no es anterior a la de la deuda cargada) }.
+ * Del más reciente al más antiguo.
+ */
+export function bajasDeLaDeuda(detalles, deuda = null) {
+  const desde = deuda?.fecha ?? "";
+  const porPago = new Map();
+  for (const d of detalles) {
+    for (const p of d.pagos) {
+      const clave = claveDePagoRemito(p);
+      const fila = porPago.get(clave) ?? {
+        clave, pagoId: p.pagoId ?? null, fecha: p.fecha, tipo: p.tipo === "devolucion" ? "devolucion" : "pago",
+        forma: p.forma ?? "", fuente: p.fuente ?? "", nota: p.nota ?? "", monto: 0, total: 0,
+      };
+      fila.total = aCentavos(fila.total + p.monto);
+      fila.monto = aCentavos(fila.monto + p.excedente);
+      porPago.set(clave, fila);
+    }
+  }
+  return [...porPago.values()]
+    .filter((f) => f.monto > 0)
+    .map((f) => ({ ...f, soloDeuda: f.monto >= f.total, cuenta: f.fecha >= desde }))
+    .sort((a, b) => b.fecha.localeCompare(a.fecha));
+}
+
+/**
+ * Elimina un remito SIN que cambie la deuda: lo que bajó la deuda y estaba anotado en él (pagos imputados a la deuda y excedentes) se pasa, como
+ * baja de la deuda (`destino: "deuda"`, con el mismo `pagoId`), al remito más nuevo que quede. Devuelve { cambiados, perdido }: los remitos que hay que
+ * guardar junto con el borrado y, si no queda ningún remito que pueda recibirlas, cuánto dejará de contar (la deuda sube ese monto).
+ */
+export function eliminarRemitoConservandoBajas(gastos, id) {
+  const gasto = gastos.find((g) => g.id === id);
+  if (!gasto) return { cambiados: [], perdido: 0 };
+  const bajas = detalleRemito(gasto).pagos
+    .filter((p) => p.excedente > 0)
+    .map(({ indice, aplicado, excedente, ...pago }) => ({ ...pago, monto: excedente, destino: "deuda" }));
+  if (!bajas.length) return { cambiados: [], perdido: 0 };
+  const destino = destinoDelExcedente(remitosDe(gastos.filter((g) => g.id !== id)));
+  if (!destino) return { cambiados: [], perdido: aCentavos(bajas.reduce((suma, b) => suma + b.monto, 0)) };
+  const nuevo = bajas.reduce((g, b) => agregarPago(g, b), destino.gasto);
+  return { cambiados: [nuevo], perdido: 0 };
 }
 
 // ---- Remitos unificados en Gastos ------------------------------------------------------------

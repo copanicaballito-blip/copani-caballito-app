@@ -170,12 +170,31 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
   conservando el `pagoId` (a los viejos se les da uno) y la `fuente` del planificador; se guarda todo junto o nada (`guardarVarios`) y NO deja avisos de pago nuevos (corregir no es pagar de nuevo). "Eliminar"
   (con confirmación) saca todas las partes. Los botones están en "Detalle de pagos" de Deuda Copani (no en el de Gastos) y "Editar" también en el detalle de cada remito ("Quitar" sigue sacando una sola
   parte). No se editan los pagos anotados al marcar "Pagado" a mano (`manual`): se corrigen en Gastos. Los pagos viejos que se juntaron por coincidir se editan juntos (el cuadro lo avisa). "Empezar por" no
-  se recuerda al editar (vuelve a Automático). (d) LIMITACIÓN QUE QUEDA A LA VISTA: lo imputado a la deuda figura en el remito más nuevo; si ese remito se ELIMINA, esa baja de la deuda se pierde (ya pasaba con
-  los excedentes); ahora el cuadro de confirmación de "Eliminar remito" lo avisa ("$ X que figuran en este remito y bajaron la deuda dejarán de contar"). (e) TAMBIÉN: texto del aviso al cargar un pago
-  corregido ("cargado a el remito" → "al remito"); el recuadro de arriba dice "Pagos de más, o imputados a la deuda".
+  se recuerda al editar (vuelve a Automático). (d) [Reemplazado por la 1.10.1: ver (17).] (e) TAMBIÉN: texto del aviso al cargar un pago
+  corregido ("cargado a el remito" → "al remito").
   CÓMO SE CORRIGE EL CASO DEL DUEÑO: Deuda Copani → "Detalle de pagos" → en el pago de $ 435.000 tocar "Editar" → Tipo "Devolución de mercadería" y Se imputa "A la deuda congelada" → "Guardar cambios".
   Probado con Firebase simulado en Chromium reproduciendo ese caso (`probar-v22`: cargar el pago mal imputado, corregirlo, remitos otra vez pendientes, deuda −435.000, sin avisos nuevos, efectivo intacto,
   eliminar, pagos sin `pagoId`); NO probado con Firebase real ni en un celular.
+  (17) LO QUE BAJA LA DEUDA NO ES DE NINGÚN REMITO (versión 1.10.1; `bajasDeLaDeuda`, `eliminarRemitoConservandoBajas`, `aplicado` por pago en `detalleRemito`, `pagosDeRemitos` en `logica.js`;
+  `htmlBajasDeuda`, `pagosVisiblesDeRemito` en `vista-deuda.js`; tabla "Bajas de la deuda" en `reporte-deuda.js`; `datos.guardarVariosYBorrar`; tests en `test/devolucion.test.js`).
+  PEDIDO (23/12/2026, con captura del remito 315 mostrando "Excedente $ 1.781.499,53" y dos renglones de pago): "los pagos que aplican a reducir la deuda congelada no pueden aparecer dentro de un
+  remito específico. Porque parece que se achica el saldo de ese remito. Se ve confuso. Esos pagos tienen que quedar registrados por fuera del estado de los remitos pendientes de pago."
+  QUÉ SE HIZO (sin tocar el modelo guardado ni las reglas: NO hay que republicar nada): las bajas siguen guardándose como antes (una parte con `destino: "deuda"` en el remito más nuevo, o el
+  excedente de un pago que sobró), pero las pantallas ya no las atribuyen a ese remito. (a) `detalleRemito` calcula `aplicado` por pago (lo que cubrió el remito; 0 si se imputó a la deuda) y su `pago` es
+  SOLO lo aplicado (nunca más que su importe; antes sumaba también el excedente); `excedente` queda en el detalle porque `resumenDeuda` lo resta, pero la tarjeta del remito, su detalle ("Detalle (n)" cuenta
+  solo los pagos aplicados), los totales de remitos y el PDF ya no lo muestran (la tarjeta tiene tres cifras: importe, pago, saldo pendiente). Un pago que cubrió el remito y además sobró figura por lo aplicado
+  y una línea aclara "Además, $ X de este pago bajaron la deuda (ver 'Bajas de la deuda')". (b) SECCIÓN "Bajas de la deuda congelada" en la solapa Deuda Copani (entre los botones y el detalle de remitos; sin
+  bajas no aparece): UNA línea por pago o devolución con fecha, tipo/forma, nota, lo que bajó la deuda ("− $ X") y Editar / Eliminar (el mismo `editar-pago`/`eliminar-pago` que el Detalle de pagos: tocan el pago ENTERO
+  con todas sus partes; si el pago también cubrió remitos la línea dice "Parte de un pago de $ X: el resto cubrió remitos"; una baja anterior a la fecha de la deuda cargada se lista pero avisa que no se descuenta).
+  El cuadro de arriba pasó de "Excedentes aplicados" a "Bajas de la deuda" ("Devoluciones y pagos aplicados a la deuda"), igual que en el PDF. (c) PDF: la tabla "Remitos" ya no tiene columna Excedente (Importe, Pago,
+  Saldo pendiente), "Detalle de pagos" trae solo lo aplicado a remitos (una devolución aplicada a remitos sigue figurando como "Devolución" y sin sumar) y, si las hay, una tabla nueva "Bajas de la deuda" (fecha, tipo/forma,
+  nota, baja; su total suma solo las que se descuentan). (d) ELIMINAR UN REMITO ya no cambia la deuda: `eliminarRemitoConservandoBajas` pasa lo que bajó la deuda y estaba anotado en el remito (partes `destino: "deuda"` y
+  excedentes, como partes `destino: "deuda"` con el mismo `pagoId`) al remito más nuevo que quede y se guarda junto con el borrado (`guardarVariosYBorrar`, un solo lote); solo si no queda ningún remito que pueda recibirlas
+  (o si los que quedan están "Pagado" a mano) la confirmación avisa que "$ X que bajaron la deuda dejarán de contar (la deuda sube)". (e) Los textos ya no dicen en qué remito "se anota" la baja (vista previa del pago y
+  formulario). LIMITACIÓN QUE QUEDA (decisión mía: no se pidió una base nueva): físicamente la baja sigue guardada dentro de un remito (por eso no hace falta tocar reglas ni migrar datos); si se borra a mano ese documento
+  desde la consola de Firebase, la baja se pierde. Una colección propia (`bajasDeuda`) lo evitaría y permitiría cargar bajas sin ningún remito, pero obliga a republicar reglas y a migrar los datos ya cargados.
+  Probado en Chromium con Firebase simulado (`probar-v23`: el caso de la captura —pago a la deuda con forma "Otro" y devolución, sobre dos remitos—, editar y eliminar desde la sección, eliminar el remito donde estaba la baja,
+  eliminar el único remito, un pago que cubre remitos y sobra); NO probado con Firebase real ni en un celular. El PDF se revisó renderizado con poppler.
   (15) VENCIMIENTO EDITABLE DE CADA REMITO (versión 1.7.0; `crearRemito`/`editarRemito`/`validarRemito` con `vence`, `textoPlazoRemito`; formulario en `vista-deuda.js`, `ajustarVencimiento` en
   `app.js`): pedido del dueño: "Cuando cargo remitos en Deuda Copani necesito poder editar el vencimiento. Está bien que por default sea 7 días pero hay cosas que tienen otro acuerdo".
   "Cargar remito" y "Editar remito" tienen un campo "Vencimiento" (fecha). POR DEFECTO es la fecha del remito + 7 días (`DIAS_VENCIMIENTO_REMITO`) y se MUEVE con la fecha del remito mientras no se
@@ -509,7 +528,9 @@ Por eso es web y no un APK: el método de Lavanda Suite (APK) solo sirve en Andr
 - DEUDA COPANI, por confirmar con el dueño (decisiones mías, ver Decisiones → Deuda Copani): rubro "Productos" de los remitos, formas de "Cómo se pagó", que los
   excedentes cuenten desde la fecha de la deuda cargada (el orden del reparto —más antiguo primero, remanente en el más nuevo— ya lo corrigió el dueño). Probar con un celular real el PDF (Android e iPhone).
 - DEVOLUCIONES (1.10.0), por confirmar con el dueño (decisiones mías, ver Decisiones → Deuda Copani (16)): que una devolución no deje aviso push ni cuente como efectivo ni en "Total pagado"; que lo imputado a la
-  deuda figure en el remito más nuevo; que "Editar" vuelva a repartir desde cero (sin recordar "Empezar por"). Esta versión NO requiere republicar reglas.
+  deuda se guarde en el remito más nuevo (aunque ya no se muestre ahí, 1.10.1); que "Editar" vuelva a repartir desde cero (sin recordar "Empezar por"). Esta versión NO requiere republicar reglas.
+- BAJAS DE LA DEUDA (1.10.1), por confirmar con el dueño: que "Pago" de cada remito sea solo lo aplicado a él (antes sumaba también lo que sobró), que el PDF ya no traiga el "Excedente" por remito sino una tabla aparte,
+  y el rótulo "Bajas de la deuda" en lugar de "Excedentes aplicados". Esta versión tampoco requiere republicar reglas.
 - Reglas de Firestore de la versión 1.1 (hay que republicarlas a mano): agregan `permitido()`/`porUid()` y las colecciones `disponibilidad` y `usuarios`.
   Se pega desde `function gastoValido(g) {` hasta el final (el bloque `autorizado()` con los emails reales NO se toca). Sin eso la app sigue andando
   pero: aviso rojo en "Disponibilidad y Pagos" (no guarda lo disponible) y no se ofrece cambiar el email.
